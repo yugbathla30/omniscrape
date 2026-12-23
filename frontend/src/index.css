@@ -1,0 +1,297 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@fontsource-variable/funnel-display/wght.css";
+@import "@fontsource-variable/funnel-sans/wght.css";
+
+/*
+ * Five colours, five meanings, on a deep blue ground.
+ *
+ *   cerulean   work in progress, and pages read
+ *   wheat      what has been collected, and what can be pressed
+ *   steel      waiting
+ *   sand       needs a look: paused, blocked by a site
+ *   salmon     failed
+ *
+ * They appear as flat fields with ink on them, at their exact values, and never without a word or an icon. Cerulean is a mid-tone: text on
+ * it has to be --ink (4.5 to 1). Text in blue uses --sky, a lighter cut of cerulean (6 to 1 and more).
+ */
+:root {
+  color-scheme: dark;
+
+  --salmon: #fe938c;
+  --sand: #e6b89c;
+  --wheat: #ead2ac;
+  --steel: #9cafb7;
+  --cerulean: #4281a4;
+
+  --ink: #060f15;
+  --well: #0f1d25;
+  --ground: #14262f;
+  --panel: #1a313d;
+  --lift: #234050;
+  --line: #2b4a59;
+  --edge: #6a8a99;
+
+  --fg: #f3eadb;
+  --fg-2: #b9c6cc;
+  --fg-3: var(--steel);
+  --wheat-lift: #f5e4c8;
+  --sky: #86bbd8;
+
+  --ok: var(--wheat);
+  --live: var(--cerulean);
+  --warn: var(--sand);
+  --bad: var(--salmon);
+
+  --pages: var(--cerulean);
+  --records: var(--wheat);
+  --failures: var(--salmon);
+
+  /* shadcn/ui names */
+  --radius: 10px;
+  --background: var(--ground);
+  --foreground: var(--fg);
+  --card: var(--panel);
+  --card-foreground: var(--fg);
+  --popover: var(--lift);
+  --popover-foreground: var(--fg);
+  --primary: var(--wheat);
+  --primary-foreground: var(--ink);
+  --secondary: var(--lift);
+  --secondary-foreground: var(--fg);
+  --muted: var(--panel);
+  --muted-foreground: var(--fg-2);
+  --accent: #2f5163;
+  --accent-foreground: var(--fg);
+  --destructive: var(--salmon);
+  --border: var(--line);
+  --input: var(--edge);
+  --ring: var(--wheat);
+
+  --ease-ui: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@theme inline {
+  --font-sans: "Funnel Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Funnel Display Variable", "Funnel Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-salmon: var(--salmon);
+  --color-sand: var(--sand);
+  --color-wheat: var(--wheat);
+  --color-wheat-lift: var(--wheat-lift);
+  --color-steel: var(--steel);
+  --color-cerulean: var(--cerulean);
+  --color-sky: var(--sky);
+
+  --color-ink: var(--ink);
+  --color-ground: var(--ground);
+  --color-well: var(--well);
+  --color-panel: var(--panel);
+  --color-lift: var(--lift);
+  --color-line: var(--line);
+  --color-edge: var(--edge);
+  --color-fg: var(--fg);
+  --color-fg-2: var(--fg-2);
+  --color-fg-3: var(--fg-3);
+  --color-ok: var(--ok);
+  --color-live: var(--live);
+  --color-warn: var(--warn);
+  --color-bad: var(--bad);
+  --color-pages: var(--pages);
+  --color-records: var(--records);
+  --color-failures: var(--failures);
+
+  /* Three radii: marks and tags, controls, fields and cards. Segments inside a field are square. */
+  --radius-sm: 6px;
+  --radius-md: var(--radius);
+  --radius-lg: 16px;
+
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.4;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.5;
+  --text-base: 0.9375rem;
+  --text-base--line-height: 1.55;
+  --text-lg: 1.0625rem;
+  --text-lg--line-height: 1.5;
+  --text-xl: 1.375rem;
+  --text-xl--line-height: 1.25;
+  --text-2xl: 2rem;
+  --text-2xl--line-height: 1.12;
+  --text-3xl: 2.75rem;
+  --text-3xl--line-height: 1;
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  html {
+    background: var(--ground);
+    scrollbar-color: var(--edge) transparent;
+  }
+
+  body {
+    min-height: 100dvh;
+    background: var(--ground);
+    color: var(--fg);
+    font-family: var(--font-sans);
+    font-size: var(--text-base);
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    font-weight: 600;
+    letter-spacing: -0.012em;
+    text-wrap: balance;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  summary {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--wheat);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--wheat);
+    color: var(--ink);
+  }
+}
+
+/* Long rows of figures. The digits of this typeface already share one width. */
+@utility dense {
+  letter-spacing: -0.005em;
+}
+
+@utility figure {
+  font-family: var(--font-display);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+
+@utility link {
+  color: var(--sky);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--sky) 40%, transparent);
+  text-underline-offset: 3px;
+  transition: text-decoration-color 150ms var(--ease-ui);
+  &:hover {
+    text-decoration-color: currentColor;
+  }
+}
+
+/* A flat field of one of the five colours. Everything on it is ink, focus rings too. */
+@utility field-ink {
+  --fg: var(--ink);
+  --fg-2: var(--ink);
+  --fg-3: var(--ink);
+  --lift: rgb(6 15 21 / 0.16);
+  --accent: rgb(6 15 21 / 0.14);
+  --accent-foreground: var(--ink);
+  --foreground: var(--ink);
+  --secondary-foreground: var(--ink);
+  --sky: var(--ink);
+  --ring: var(--ink);
+  color: var(--ink);
+  & :focus-visible {
+    outline-color: var(--ink);
+  }
+}
+
+/* The request slip: the one light sheet in the app, where a crawl is written down. */
+@utility slip {
+  --fg: var(--ink);
+  --fg-2: #3f3626;
+  --fg-3: #5d5240;
+  --well: #f8efdf;
+  --edge: #6f6350;
+  --line: #cdb48b;
+  --lift: #dcc297;
+  --accent: #dfc69d;
+  --accent-foreground: var(--ink);
+  --foreground: var(--ink);
+  --primary: var(--ink);
+  --primary-foreground: var(--wheat);
+  --wheat-lift: #1d3442;
+  --secondary: #dcc297;
+  --secondary-foreground: var(--ink);
+  --input: #6f6350;
+  --ring: var(--ink);
+  --sky: #1f506b;
+  --bad: #8c1d16;
+  background: var(--wheat);
+  color: var(--ink);
+  & :focus-visible {
+    outline-color: var(--ink);
+  }
+}
+
+/* Something that can be pressed steps up a pixel under the pointer and sinks when pressed. */
+@utility press {
+  transition:
+    transform 120ms var(--ease-ui),
+    background-color 150ms var(--ease-ui),
+    border-color 150ms var(--ease-ui),
+    color 150ms var(--ease-ui);
+  @media (hover: hover) and (pointer: fine) {
+    &:hover:not(:disabled) {
+      transform: translateY(-1px);
+    }
+  }
+  &:active:not(:disabled) {
+    transform: translateY(1px) scale(0.985);
+    transition-duration: 90ms;
+  }
+}
+
+@utility thin-scroll {
+  scrollbar-width: thin;
+}
+
+/* Rows far outside a long log are skipped until they scroll near. */
+@utility skip-offscreen {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 22px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

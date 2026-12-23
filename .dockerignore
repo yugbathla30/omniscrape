@@ -1,0 +1,15 @@
+# Build context of backend/Dockerfile. Everything is left out except what the image needs.
+*
+!backend/pyproject.toml
+!backend/requirements.lock
+!backend/alembic.ini
+!backend/migrations
+!backend/omniscrape
+!rust/omniscrape_core
+!scripts/healthcheck.py
+**/__pycache__
+**/*.pyc
+**/target
+**/.pytest_cache
+**/.ruff_cache
+**/.DS_Store

@@ -1,0 +1,29 @@
+[package]
+name = "omniscrape_core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Native half of omniscrape.net.urls: URL normalization, hashing, SimHash and link extraction"
+publish = false
+
+[lib]
+name = "omniscrape_core"
+# rlib, so `cargo test` can link the crate.
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+extension-module = ["pyo3/extension-module"]
+
+[dependencies]
+blake2b_simd = "1.0.5"
+memchr = "2.8"
+pyo3 = { version = "0.30", features = ["abi3-py312"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

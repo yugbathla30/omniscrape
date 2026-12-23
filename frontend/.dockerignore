@@ -1,0 +1,11 @@
+node_modules
+dist
+coverage
+.env*
+*.log
+*.tsbuildinfo
+playwright-report
+test-results
+Dockerfile
+.dockerignore
+.DS_Store

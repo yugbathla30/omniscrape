@@ -1,0 +1,162 @@
+# The whole platform on one machine. The dashboard is on http://localhost:8080.
+#
+#   make env     write .env with random secrets (once)
+#   make up      build and start
+#   make check   read every open source for real and show what came back
+#
+# Settings go in .env. docs/DEPLOYMENT.md covers TLS, scaling, backups and upgrades.
+
+name: omniscrape
+
+# Checked here once, so that a missing secret gives one clear message.
+x-required-secrets:
+  - ${OMNI_SECRET_KEY:?Run "make env" to write a .env file with random secrets}
+  - ${POSTGRES_PASSWORD:?Run "make env" to write a .env file with random secrets}
+
+# What every container gets: no Linux capabilities, no way to gain any, a read-only filesystem and rotated logs.
+x-hardening: &hardening
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  read_only: true
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "5" }
+
+x-app: &app
+  <<: *hardening
+  image: omniscrape-api:${OMNI_VERSION:-local}
+  build:
+    context: .
+    dockerfile: backend/Dockerfile
+    target: api
+  tmpfs: ["/tmp:mode=1777,size=512m"]
+  volumes: ["storage:/data/storage"]
+  networks: [data, web]
+  # A model running on this machine is reachable as http://host.docker.internal:11434
+  extra_hosts: ["host.docker.internal:host-gateway"]
+  # Every OMNI_ setting in .env applies. The ones below depend on this file, so they win over .env.
+  env_file:
+    - path: .env
+      required: false
+  environment: &environment
+    OMNI_SECRET_KEY: ${OMNI_SECRET_KEY:-}
+    OMNI_DATABASE_URL: postgresql+psycopg://omniscrape:${POSTGRES_PASSWORD:-}@postgres:5432/omniscrape
+    OMNI_REDIS_URL: redis://redis:6379/0
+    OMNI_STORAGE_DIR: /data/storage
+  depends_on: &after-migrate
+    migrate: { condition: service_completed_successfully }
+    redis: { condition: service_healthy }
+
+services:
+  postgres:
+    <<: *hardening
+    image: postgres:17-alpine
+    user: postgres
+    # A bot opens up to 12 connections. The usual limit of 100 is too low for more than one worker.
+    command: ["postgres", "-c", "max_connections=${OMNI_POSTGRES_CONNECTIONS:-300}", "-c", "shared_buffers=256MB"]
+    environment:
+      POSTGRES_USER: omniscrape
+      POSTGRES_DB: omniscrape
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes: ["postgres-data:/var/lib/postgresql/data"]
+    tmpfs: ["/tmp", "/var/run/postgresql:mode=1777"]
+    networks: [data]
+    shm_size: 256m
+    mem_limit: ${OMNI_POSTGRES_MEMORY:-1g}
+    stop_grace_period: 60s
+    healthcheck:
+      # Over TCP: during first-time setup the server only listens on its socket, and that is too early for the others.
+      test: ["CMD", "pg_isready", "--quiet", "--host=127.0.0.1", "--username=omniscrape", "--dbname=omniscrape"]
+      interval: 5s
+      timeout: 3s
+      start_period: 60s
+      retries: 10
+
+  redis:
+    <<: *hardening
+    image: redis:8-alpine
+    user: redis
+    # Queues must survive a restart and must never be evicted. Protected mode would refuse the other containers; it is not
+    # needed because the network below has no way in from outside.
+    command: ["redis-server", "--protected-mode", "no", "--appendonly", "yes", "--maxmemory", "384mb", "--maxmemory-policy", "noeviction"]
+    volumes: ["redis-data:/data"]
+    networks: [data]
+    mem_limit: 512m
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    <<: *app
+    command: ["migrate"]
+    restart: "no"
+    networks: [data]
+    mem_limit: 512m
+    healthcheck: { disable: true }
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  api:
+    <<: *app
+    environment:
+      <<: *environment
+      # The dashboard container is the only thing that can reach this port, so its X-Forwarded-For can be trusted.
+      FORWARDED_ALLOW_IPS: "*"
+    mem_limit: ${OMNI_API_MEMORY:-1g}
+    stop_grace_period: 20s
+
+  scheduler:
+    <<: *app
+    command: ["scheduler"]
+    networks: [data]
+    mem_limit: 512m
+    stop_grace_period: 20s
+    healthcheck:
+      test: ["CMD", "python", "/app/healthcheck.py", "scheduler"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 4
+
+  # More workers: OMNI_WORKERS=3 in .env, or once with: docker compose up -d --scale worker=3
+  worker:
+    <<: *app
+    image: omniscrape-worker:${OMNI_VERSION:-local}
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+      target: worker
+    # Docker's default system call filter plus the four calls Chromium needs to build its own sandbox.
+    security_opt: ["no-new-privileges:true", "seccomp=./scripts/docker/chromium-seccomp.json"]
+    tmpfs: ["/tmp:mode=1777,size=1g"]
+    deploy:
+      replicas: ${OMNI_WORKERS:-1}
+    mem_limit: ${OMNI_WORKER_MEMORY:-4g}
+    pids_limit: 4096
+    # Bots get OMNI_STOP_GRACE_SECONDS (10 by default) to hand back their work, and the worker about 25 more to sign off.
+    stop_grace_period: ${OMNI_WORKER_STOP_GRACE:-60s}
+
+  frontend:
+    <<: *hardening
+    image: omniscrape-frontend:${OMNI_VERSION:-local}
+    build: ./frontend
+    ports: ["127.0.0.1:${OMNI_HTTP_PORT:-8080}:8080"]
+    tmpfs: ["/tmp:mode=1777,size=64m"]
+    networks: [web]
+    mem_limit: 128m
+    depends_on:
+      api: { condition: service_healthy }
+
+networks:
+  data:
+    internal: true # PostgreSQL and Redis have no route to the internet, and nothing outside this network can reach them
+  web: {}
+
+volumes:
+  postgres-data: {}
+  redis-data: {}
+  storage: {} # crawled pages and exports, shared by the API and every worker

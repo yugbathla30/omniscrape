@@ -1,0 +1,7 @@
+# Shell scripts and Dockerfiles only work with LF, also when somebody clones on Windows.
+* text=auto eol=lf
+*.png binary
+*.mp4 binary
+backend/requirements.lock linguist-generated
+frontend/package-lock.json linguist-generated
+rust/omniscrape_core/Cargo.lock linguist-generated
