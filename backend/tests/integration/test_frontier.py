@@ -219,7 +219,8 @@ async def test_each_site_gets_its_part_of_the_pages(job):
         "mid.test": 6,
         "small.test": 2,
     }
-    assert taken.index("small.test") < 15
+    # The big one stops at its ten until the eight pages of the others are read, in whatever order those come.
+    assert taken[:18].count("big.test") == 10
 
 
 async def test_a_waiting_site_keeps_its_pages(job):

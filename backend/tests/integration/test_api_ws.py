@@ -189,11 +189,13 @@ async def test_leaving_unsubscribes_and_shutdown_closes(app, address, redis, ann
 
 
 async def test_a_lost_redis_connection_makes_clients_reconnect(app, address, redis, anna: Account):
+    await app.state.live.close()  # so that the next visitor starts a new subscriber
+    others = {entry["id"] for entry in await redis.client_list(_type="pubsub")}
     async with as_browser(address, anna) as client:
         await receive(client)
-        # Only this app's own subscriber: the Redis server may be shared.
-        host, port = app.state.live._pubsub.connection._writer.get_extra_info("sockname")[:2]
-        assert await redis.client_kill_filter(addr=f"{host}:{port}", _type="pubsub") == 1
+        # Only this app's own subscriber: the Redis server may be shared. Its address is no help, because Docker changes it on the way.
+        [own] = {entry["id"] for entry in await redis.client_list(_type="pubsub")} - others
+        assert await redis.client_kill_filter(_id=own) == 1
         code, reason = await closed(client)
         assert code == 1012 and "Reconnect and reload" in reason
     async with as_browser(address, anna) as client:
