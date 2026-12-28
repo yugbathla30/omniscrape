@@ -8,11 +8,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import uuid
 from collections import OrderedDict, defaultdict, deque
 from typing import Any
 
-import orjson
 import structlog
 from redis.asyncio.client import PubSub
 from redis.asyncio.retry import Retry
@@ -166,9 +166,9 @@ class LiveHub:
 
     def _deliver(self, channel: str, raw: bytes) -> None:
         try:
-            event: dict[str, Any] = orjson.loads(raw)
+            event: dict[str, Any] = json.loads(raw)
             type, job_id, data = event["type"], event.get("job_id"), event.get("data")
-        except (orjson.JSONDecodeError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError):
             log.warning("unreadable live event", channel=channel)
             return
         subject = data.get("id") if isinstance(data, dict) else None

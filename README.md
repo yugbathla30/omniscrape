@@ -35,7 +35,7 @@ It does not solve CAPTCHAs, get past sign-ins or paywalls, pose as a person's br
 **Quick start** (needs Docker with Compose 2.24 or newer):
 
 ```sh
-git clone <address of this repository> omniscrape && cd omniscrape
+git clone https://github.com/yugbathla30/omniscrape.git && cd omniscrape
 make up       # writes .env with random secrets, builds the images, starts everything
 ```
 
@@ -218,6 +218,8 @@ beside a percentage. Where only an unnamed icon stands there, the record lists t
 |---|---|
 | Normalize | Numbers, dates (ISO 8601, or `YYYY-MM`), phones, booleans, absolute URLs. A currency field keeps the printed text and gets `<field>_amount` and `<field>_currency` beside it; pay fields get `_min`, `_max`, `_currency` and `_period` |
 | Separators | A single dot is a decimal point (`18.930` is 18.93) unless the currency groups thousands with dots (`120.000 €` is 120,000) |
+| Signs, scales, units | `-$415` and `$ (39)` are negative, a review count of `(128)` is not. `5.2M`, `₹1.2 Cr` and `12,3 Mrd. €` are multiplied out, `120 m²` and `24 t` are not. The words of the field name decide what a letter or a bracket means. A bracket that stays unclear is reported as `suspicious` |
+| Ranges and partial dates | Of `May 1-3, 2024` a field gets the first day, `end_date` and `deadline` get the last. A quarter or week becomes its first month or its Monday, with an `approximate_date` issue |
 | Issues | `missing_required`, `wrong_type`, `unparsed_amount`, `ambiguous_date`, `approximate_date`, `suspicious`, `truncated`. Only `missing_required` makes a record `invalid` |
 | Find candidates | `dedupe_keys()`: own URL, identity fields, SKU or ID, and a hash of the content, looked up through a GIN index |
 | Compare | `conflicts()`: a different name, company, place, price or code keeps two records apart. Names are compared by words, codes letter by letter, so `KEY` and `KEYS` differ |
@@ -327,7 +329,7 @@ Page text is passed as data. The model has no tools, and calls are capped per jo
 | httpx, httpcore, Protego, tldextract | Fetching | A custom transport pins checked addresses. RFC 9309 rules. Registrable domains |
 | selectolax, lxml, Beautiful Soup, trafilatura | HTML | Fast scans, XPath and structure, irregular tables, article text |
 | pdfplumber, python-docx, openpyxl, python-pptx | Documents | Text and tables with positions |
-| dateparser, orjson, defusedxml, Pillow, mutagen | Values and metadata | Uncommon date formats, fast JSON, XML without entities, image and audio details |
+| dateparser, defusedxml, Pillow, mutagen | Values and metadata | Uncommon date formats, XML without entities, image and audio details |
 | argon2-cffi, PyJWT, cryptography | Accounts and credentials | Argon2id, signed sessions, AES-256-GCM at rest |
 | Rust, PyO3 | `rust/omniscrape_core` | These functions run on every link of every page. A Python version with the same output is always there |
 | React 19, TypeScript, Vite, Tailwind CSS 4, Radix UI, TanStack Query and Table, Recharts | Dashboard | Server state in one cache that WebSocket events patch in place |
@@ -438,6 +440,7 @@ except the ones marked public. Resources are scoped to their owner, and somebody
 | Chromium behind a local proxy | Subresources and redirects pass the same address checks as plain requests | Every browser byte is relayed by Python |
 | Validation is a bot of its own | Deduplication sees the records of all bots, and slow checks never hold up fetching | Records are briefly `raw` |
 | Limits per registrable domain in Redis | Several workers together stay polite to one site | Adding workers does not make one site faster |
+| Python's own `json` module for everything that comes from a website (`jsonable.py`) | It is memory-safe. orjson is faster, but had [unfixed memory errors](https://www.cve.org/CVERecord?id=CVE-2026-111186) in December 2026 | About 0.1 s more for a 6 MB response |
 | Rust module with a Python twin | Speed where it runs per link, and no build tools needed to develop | Two implementations. CI runs the unit tests against both |
 | Read-only containers, no capabilities, custom seccomp profile for Chromium | Chromium keeps its sandbox inside Docker | Four extra system calls allowed in the worker, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#chromiums-sandbox) |
 

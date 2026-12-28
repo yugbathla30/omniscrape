@@ -34,6 +34,7 @@ MAX_SITEMAP_BYTES = 60 * 1024 * 1024  # unpacked; the protocol allows 50 MB
 _SITEMAP_GUESSES = ("/sitemap.xml", "/sitemap_index.xml")
 _HTML_TYPES = ("text/html", "application/xhtml+xml")
 _DATA_TYPES = re.compile(r"json|xml|rss|atom")
+_DATA_FILE = re.compile(r"\.(?:json|geojson|ndjson)$", re.I)
 
 _BUSINESS_TYPES = frozenset(
     [
@@ -295,7 +296,8 @@ def _describe_page(
     traits["single_page_app"] = _single_page_app(doc, profile, reasons, frameworks)
     traits["structured_data"] = _structured(doc)
 
-    profile.api_endpoints = unique([*find_api_endpoints(doc), *_header_endpoints(result)])[:40]
+    files = [k.url for k in analysis.links if k.kind == "api" and _DATA_FILE.search(urlsplit(k.url).path)]
+    profile.api_endpoints = unique([*find_api_endpoints(doc), *files, *_header_endpoints(result)])[:40]
     calls = [
         f"The page uses or announces {shorten(urlsplit(address).path or address, 80)}"
         for address in profile.api_endpoints[:4]

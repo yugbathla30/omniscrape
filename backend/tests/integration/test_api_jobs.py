@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import timedelta
 
-import orjson
 import pytest
 from sqlalchemy import func, select
 from test_api_support import (
@@ -169,7 +169,7 @@ async def test_pause_resume_stop(db, redis, anna: Account, ben: Account):
         await listener.subscribe(channel_for(anna.user.id))
         assert (await listener.get_message(timeout=2))["type"] == "subscribe"
         assert (await anna.ok("POST", f"{path}/pause"))["desired_state"] == "pause"
-        events = [orjson.loads(message["data"]) async for message in _drain(listener)]
+        events = [json.loads(message["data"]) async for message in _drain(listener)]
     assert [event["type"] for event in events] == ["log", "job.updated"] and events[1]["data"][
         "desired_state"
     ] == "pause"

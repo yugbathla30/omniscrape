@@ -1,5 +1,5 @@
 import { ExtLink } from "@/components/bits";
-import { formatValue } from "@/lib/format";
+import { formatNumber, formatValue } from "@/lib/format";
 import { safeHttpUrl } from "@/lib/url";
 
 /** One scraped value on one line. Always text, or a link to a plain http(s) address. */
@@ -27,5 +27,5 @@ export function FullValue({ value }: { value: unknown }) {
     );
   }
   if (typeof value === "object") return <pre className="max-h-64 thin-scroll overflow-auto rounded-sm bg-well p-2 font-mono text-xs whitespace-pre-wrap break-all">{JSON.stringify(value, null, 2)}</pre>;
-  return <>{formatValue(value)}</>;
+  return <>{typeof value === "number" ? formatNumber(value) : formatValue(value)}</>;
 }

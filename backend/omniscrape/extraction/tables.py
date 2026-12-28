@@ -610,10 +610,17 @@ def schema_drafts(
     return drafts
 
 
-def extract_table_rows(doc: PageDocument) -> list[RecordDraft]:
+def extract_table_rows(
+    doc: PageDocument, known: SchemaSpec | None = None, base: str = ""
+) -> list[RecordDraft]:
+    """Every row of every table as it stands. Tables that fit the `known` schema are left out: their rows are records already."""
+    profile = compile_schema(known) if known else None
     drafts: list[RecordDraft] = []
     seen = set()  # pages often hold the same table twice, for wide and for narrow screens
     for number, grid in enumerate(read_grids(doc), 1):
+        fitting = read_table(grid, profile) if profile else None
+        if profile and fitting and not fitting.vertical and schema_drafts(fitting, profile, base):
+            continue
         table = read_table(grid)
         if table:
             content = (tuple(table.headers), tuple(tuple(cell.text for cell in row) for row in table.rows))

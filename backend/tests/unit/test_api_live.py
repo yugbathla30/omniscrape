@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 
-import orjson
 from starlette.datastructures import Headers
 
 from omniscrape.api import live
@@ -60,13 +60,13 @@ async def test_delivery():
     def send(type: str, job_id: uuid.UUID) -> None:
         hub._deliver(
             channel_for(user),
-            orjson.dumps({"type": type, "job_id": str(job_id), "data": {"id": uuid.uuid4().hex}}),
+            json.dumps({"type": type, "job_id": str(job_id), "data": {"id": uuid.uuid4().hex}}).encode(),
         )
 
     send("log", job)
     send("record.created", uuid.uuid4())
     send("bot.updated", job)
-    for broken in (b"nonsense", b"[]", b"{}", b"null"):
+    for broken in (b"nonsense", b"[]", b"{}", b"null", b"\xff{"):
         hub._deliver(channel_for(user), broken)
     assert [len(client.outbox) for client in (quiet, one, everything)] == [1, 2, 3]
 

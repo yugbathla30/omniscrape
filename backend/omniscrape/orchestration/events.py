@@ -5,7 +5,6 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-import orjson
 import structlog
 from pydantic import BaseModel
 from redis.asyncio import Redis
@@ -14,6 +13,7 @@ from sqlalchemy import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from omniscrape.db.models import JobLog
+from omniscrape.jsonable import dumps
 from omniscrape.schemas import LogOut
 
 log = structlog.get_logger()
@@ -36,9 +36,7 @@ async def publish(
     try:
         await redis.publish(
             channel_for(user_id),
-            orjson.dumps(
-                {"type": type, "job_id": str(job_id) if job_id else None, "data": payload}, default=str
-            ),
+            dumps({"type": type, "job_id": str(job_id) if job_id else None, "data": payload}),
         )
     except (RedisError, OSError) as exc:
         log.warning("event not published", type=type, error=str(exc))

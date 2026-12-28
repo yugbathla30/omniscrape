@@ -2,7 +2,6 @@
 
 import json
 
-import orjson
 import pytest
 
 from omniscrape.contracts import FieldSpec, SchemaSpec
@@ -212,7 +211,7 @@ def test_ordinary_text_is_not_a_table():
 
 def test_a_missing_value_written_as_text_is_missing():
     row = {"record_date": "2026-10-30", "cusip": "91282CRR4", "security_type": "Note", "high_yield": "null"}
-    body = orjson.dumps({"data": [row, row], "meta": {"total-count": 11154}, "links": {"next": "&page%5Bnumber%5D=2&page%5Bsize%5D=2"}})  # fmt: skip
+    body = json.dumps({"data": [row, row], "meta": {"total-count": 11154}, "links": {"next": "&page%5Bnumber%5D=2&page%5Bsize%5D=2"}}).encode()  # fmt: skip
     url = (
         "https://api.fiscaldata.treasury.gov/v1/accounting/od/auctions_query?sort=-auction_date&page[size]=2"
     )
@@ -237,7 +236,7 @@ def test_markup_inside_a_word_leaves_no_gap():
 
 def test_price_candles_get_the_names_from_the_documentation():
     row = [1640995200000, "46216.93", "47954.63", "46208.37", "47722.65", "19604.4", 1641081599999, "924955334.08", 714899, "9942.36", "469099672.6", "0"]  # fmt: skip
-    payload = parse_api("https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT", "application/json", orjson.dumps([row, row]), None)  # fmt: skip
+    payload = parse_api("https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT", "application/json", json.dumps([row, row]).encode(), None)  # fmt: skip
     data = payload.records[0].data
     assert (data["open_time"], data["open"], data["close"], data["trades"]) == ("2022-01-01T00:00:00+00:00", "46216.93", "47722.65", 714899)  # fmt: skip
 

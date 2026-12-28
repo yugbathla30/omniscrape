@@ -18,6 +18,7 @@ from omniscrape.planner.vocabulary import (
     plural,
     singular,
 )
+from omniscrape.planner.words import REAL_WORDS
 
 _BULLET = re.compile(r"^\s*(?:[-*•·▪◦‣–—+]|\(?\d{1,2}[.)]|\(?[a-z]\)|\[[ xX]?\])\s+")
 _SENTENCE_END = re.compile(r"(?<=[\w)\]\"'%])[.!?]+(?=\s|$)")
@@ -51,6 +52,80 @@ def normalize(text: str) -> str:
     for pattern, replacement in _REPLACEMENTS:
         text = pattern.sub(replacement, text)
     return text.strip()
+
+
+# Terms of the markets that ordinary grammar would tear apart: a slash or "%" gets lost, "open", "record" and "return" look like
+# verbs, "in OI" like a place. Written as one key, they stay whole.
+_MARKET_TERMS = [
+    (re.compile(rf"(?<![\w/]){pattern}(?![\w/])", re.I), key)
+    for pattern, key in (
+        (r"(forward|trailing)\s+p\s*/\s*e(?:\s+ratio)?", r"\1_pe"),
+        (r"p\s*/\s*e(?:\s+ratio)?", "pe_ratio"),
+        (r"p\s*/\s*(b|s|cf|fcf|bv)(?:\s+ratio)?", r"p\1_ratio"),
+        (r"ev\s*/\s*(ebitda|ebit|sales|revenue)", r"ev_\1"),
+        (r"(?:d\s*/\s*e|debt\s*/\s*equity)(?:\s+ratio)?", "debt_to_equity"),
+        (
+            r"(?:%|percent|pct\.?)\s?(?:change|chg)|(?:change|chg)\.?\s?(?:in\s)?(?:\(?%\)?|percent|pct)",
+            "change_percent",
+        ),
+        (r"return on (equity|assets?|capital employed|invested capital|capital|investment)", r"return_on_\1"),
+        (r"(?<!\bchange in )open[ -](interest|price|time|date|rate|value)s?", r"open_\1"),
+        (r"change in (?:oi|open interest)", "change_in_open_interest"),
+        (r"all[ -]time (high|low)", r"all_time_\1"),
+        (r"(record date|book value|coupon rate|listing price|listing date|listing gains?)", r"\1"),
+        (r"total (assets|liabilities|equity|debt)", r"total_\1"),
+        # a number beside other fields, while "list open issues with title" asks for the issues
+        (
+            r"(?<=, )open (issues|positions|pull requests)(?=,|\s+(?:and|of|for|from|in|on)\b|\s*$)",
+            r"open_\1",
+        ),
+        (r"cash (?:and|&) (?:cash )?equivalents", "cash_and_equivalents"),
+    )
+]
+# "open" on its own is a column when it stands in a list, above all among the other prices of a day.
+_DAY_PRICE = r"(?:high|low|close|volume|vwap|ltp|bid|ask|last(?! (?:updated|modified|seen|name))|(?:prev(?:ious)?|adj(?:usted)?)\.? close)"
+_ANY_PRICE = rf"(?:{_DAY_PRICE}|(?:last |current )?price|change(?:_percent)?)"
+_COMMA = r"\s*[,;/&|+]\s*(?:and\s+)?(?:the\s+)?"
+_ITEM_END = r"(?:\s*(?:[,;/&|+.:)]|$)|\s+(?:and|or|of|for|from|in|on|at|by|with|per|prices?|values?)\b)"
+_OPEN_PRICE = re.compile(
+    rf"\bopen\b(?={_COMMA}{_ANY_PRICE}{_ITEM_END}|(?:\s+and\s+|\s+){_DAY_PRICE}(?:{_ITEM_END}|\s+{_DAY_PRICE}\b))"
+    rf"|(?P<before>\b{_ANY_PRICE}(?:\s+prices?)?(?:{_COMMA}|\s+and\s+|\s+)|,\s*)open\b(?={_ITEM_END}|\s+{_DAY_PRICE}\b)"
+    r"|(?P<lead>^\W*(?:get|extract|scrape|collect|fetch|show|give me)\s+(?:the\s+)?)open\b(?=\s*,)",
+    re.I,
+)
+_OHLC = re.compile(
+    r"\b(?:(?:daily|weekly|monthly|hourly|intraday|historical)\s+)*ohlc(?P<v>v)?\b(?:\s+(?:data|prices?|values?|candles?|bars?))?"
+    r"(?P<more>\s+(?:with|and|plus|including)\s+(?:the\s+)?volumes?\b)?",
+    re.I,
+)
+# The columns "1h", "24h" and "7d" of a price list are changes
+_SPAN = re.compile(
+    r"(?P<before>[,;|]\s*(?:and\s+)?|\band\s+)(?P<span>\d{1,3}\s?(?:h|d|w|m|y|hr|yr)s?)\s?%?(?=\s*(?:[,;|.]|$)|\s+and\b)",
+    re.I,
+)
+
+
+def name_market_terms(text: str) -> str:
+    for pattern, key in _MARKET_TERMS:
+        text = pattern.sub(lambda m, key=key: re.sub(r"\s+", "_", m.expand(key)).lower(), text)
+    text = _OHLC.sub(
+        lambda m: "dayopen, high, low, close" + (", volume" if m["v"] or m["more"] else ""), text
+    )
+    # "high/low" is not one field with two names
+    text = re.sub(
+        r"\b((?:52[ -]?w(?:eek|k)?|day'?s?|daily) )?(high|open|bid)\s*/\s*(low|close|ask)\b",
+        r"\1\2, \1\3",
+        text,
+        flags=re.I,
+    )
+    text = _SPAN.sub(lambda m: f"{m['before']}change_{m['span'].replace(' ', '')}".lower(), text)
+    text = re.sub(
+        r"\b(each|every) index\b", r"\1 indices", text, flags=re.I
+    )  # "the index" is a page of the site
+    marked = _OPEN_PRICE.sub(
+        lambda m: f"{m['before'] or m['lead'] or ''}dayopen", text
+    )  # an alias of "open", see ALIASES
+    return re.sub(r"\b(high|low|close)\s+prices?\b", r"\1", marked) if "dayopen" in marked else text
 
 
 def split_clauses(text: str) -> list[Clause]:
@@ -152,6 +227,7 @@ def correct_word(word: str) -> str:
         len(word) < 4
         or word in KNOWN_WORDS
         or word in _NOT_TYPOS
+        or word in REAL_WORDS
         or not word.isalpha()
         or singular(word) in KNOWN_WORDS
     ):

@@ -8,7 +8,7 @@ describe("buildJob", () => {
   it("turns the simplest form into a request", () => {
     const { payload, errors } = buildJob(form({ instruction: " Find jobs " }));
     expect(errors).toEqual({});
-    expect(payload).toMatchObject({ instruction: "Find jobs", name: null, project_id: null, config: { start_urls: ["https://example.com/jobs"], bot_types: [], extraction_schema: null, credential_id: null, identity: "" } });
+    expect(payload).toMatchObject({ instruction: "Find jobs", name: expect.stringMatching(/^example\.com, \S+ \S+ \d\d:\d\d$/), project_id: null, config: { start_urls: ["https://example.com/jobs"], bot_types: [], extraction_schema: null, credential_id: null, identity: "" } });
   });
 
   it.each([

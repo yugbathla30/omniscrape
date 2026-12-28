@@ -230,6 +230,20 @@ async def test_api_pagination_and_auth(user, site):
     assert len(await records(job_id)) == total
 
 
+async def test_a_linked_data_file_is_read_and_a_page_about_one_is_a_page(user, site):
+    job_id = await start(user, f"{site}/data", "everything", max_depth=1)
+    job = await finished(job_id)
+    assert job.status == "completed", job.error
+    stations = {r.data["name"]: r.data["platforms"] for r in await records(job_id) if "platforms" in r.data}
+    assert stations == {f"Station {n}": n for n in range(1, 6)}
+    async with session_scope() as session:
+        rows = await session.execute(
+            select(CrawledPage.url, CrawledPage.title).where(CrawledPage.job_id == job_id)
+        )
+        titles = {url.removeprefix(site): title for url, title in rows}
+    assert titles["/data/stations.json"] == "JSON data" and titles["/data/package.json"] == "package.json"
+
+
 async def test_numbers_beyond_64_bits_are_saved_and_exported(user, site):
     job_id = await start(
         user,

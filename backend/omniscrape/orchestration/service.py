@@ -129,7 +129,7 @@ async def create_job(session: AsyncSession, user: User, payload: JobCreate) -> S
             raise LookupError("Credential not found")
     host = (urlsplit(config.start_urls[0]).hostname or "site").removeprefix("www.")
     job = ScrapingJob(
-        owner_id=user.id, project_id=project.id, schema_id=payload.schema_id, name=(payload.name or "").strip() or f"{host}, {utcnow():%d %b %H:%M}", instruction=payload.instruction.strip(), priority=payload.priority,
+        owner_id=user.id, project_id=project.id, schema_id=payload.schema_id, name=(payload.name or "").strip() or f"{host}, {utcnow():%d %b %H:%M} UTC", instruction=payload.instruction.strip(), priority=payload.priority,
         config=config.model_dump(mode="json"), status=JobStatus.QUEUED, desired_state=DesiredState.RUN,
     )  # fmt: skip
     session.add(job)

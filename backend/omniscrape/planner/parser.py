@@ -18,7 +18,14 @@ from urllib.parse import urlsplit
 from omniscrape.contracts import DataType
 from omniscrape.enums import FieldType
 from omniscrape.planner import grammar as g
-from omniscrape.planner.text import Clause, fix_spelling, normalize, sentences, split_clauses
+from omniscrape.planner.text import (
+    Clause,
+    fix_spelling,
+    name_market_terms,
+    normalize,
+    sentences,
+    split_clauses,
+)
 from omniscrape.planner.vocabulary import (
     ALIASES,
     BOOLEAN_WORDS,
@@ -211,7 +218,7 @@ class _Parser:
 
     def parse(self, instruction: str) -> Request:
         text = self._take_addresses(normalize(instruction))
-        text = self._take_format(fix_spelling(text))
+        text = self._take_format(name_market_terms(fix_spelling(text)))
         if g.BROWSER.search(text):
             self.request.needs_browser = True
         for clause in split_clauses(text):
@@ -960,8 +967,9 @@ class _Parser:
                     self.request.fields.append(item)
 
     def _add_kind_fields(self, fields: Sequence[Wanted]) -> None:
-        names = {f.name for f in self.request.kind_fields}
-        self.request.kind_fields += [f for f in fields if f.name not in names]
+        for wanted in fields:
+            if all(f.name != wanted.name for f in self.request.kind_fields):
+                self.request.kind_fields.append(wanted)
 
     def _settle(self) -> None:
         """Decides what bare lists meant, now that the record type is known or known to be missing."""
@@ -1008,6 +1016,7 @@ class _Parser:
             self._add_fields([item.wanted or _kind_field(item.noun) for item in items])
         self._guess_entity()
         self._name_prefix()
+        self._rows_of_prices()
         known = {f.name: f for f in request.fields}
         for name in self._required + self._optional:
             if name not in known:
@@ -1027,6 +1036,24 @@ class _Parser:
         request.hints = list(dict.fromkeys(request.hints))
         if request.fields or request.kinds or request.entity:
             request.everything = False
+
+    def _rows_of_prices(self) -> None:
+        """A row per day needs its day, and beside "high" and "low" an "open" is no hour and a "volume" no litres."""
+        request = self.request
+        names = {f.name for f in request.fields}
+        period = _PERIODS.get(request.entity or "")
+        if period and names:  # "the close for every day"
+            request.entity = None
+        elif names >= _HIGH_LOW and request.entity is None and not names & _ROW_NAMES:
+            period = "date"
+        if period and period not in names:
+            request.fields.insert(0, Wanted(period, infer_type(period)))
+        for fields in (request.fields, request.kind_fields):  # the second for "... from the table"
+            names = {f.name for f in fields}
+            if names >= _HIGH_LOW or names & _MARKET_ONLY:
+                for wanted in fields:
+                    if wanted.type is FieldType.TEXT and wanted.name in _MARKET_FIGURES:
+                        wanted.type = FieldType.NUMBER
 
     def _guess_entity(self) -> None:
         request = self.request
@@ -1123,14 +1150,38 @@ def _is_plural(text: str) -> bool:
     return bool(words) and singular(words[-1]) != words[-1]
 
 
+# Figures that only markets have. Next to one of them, or to "high" and "low", the others are figures too.
+_MARKET_ONLY = frozenset(
+    [
+        "ltp", "vwap", "open_interest", "previous_close", "prev_close", "adj_close", "adjusted_close", "eps",
+        "pe_ratio", "pb_ratio", "dividend_yield", "week_high_52", "week_low_52", "high_52w", "low_52w", "day_high", "day_low",
+        "implied_volatility",
+    ]
+)  # fmt: skip
+_MARKET_FIGURES = _MARKET_ONLY | {
+    "open", "high", "low", "close", "last", "volume", "average_volume", "change", "change_in_open_interest",
+    "bid", "ask", "strike", "iv", "pe", "pb", "beta", "roe", "roa", "roce", "delta", "gamma", "theta", "vega",
+}  # fmt: skip
+_DAY_PRICES = {
+    "high", "low", "close", "volume", "symbol", "ticker", "change", "last", "bid", "ask", "vwap",
+}  # fmt: skip
+_HIGH_LOW = {"high", "low"}
+# Fields that say which day or stock a row of prices is about
+_ROW_NAMES = {
+    "date", "time", "week", "month", "quarter", "year", "symbol", "ticker", "name", "company", "title", "index", "pair",
+}  # fmt: skip
+_PERIODS = {"date": "date", "day": "date"} | {name: name for name in ("week", "month", "quarter", "year")}
+
+
 def _split_run(text: str) -> list[str]:
     """ "name price image" without commas is three fields. "company phone number" is one."""
     words = text.lower().split()
     names = [singular(w) for w in words]
     pairs = {f"{a}_{b}" for a, b in pairwise(names)}
+    slugs = g.FIELD_SLUGS | _DAY_PRICES if "dayopen" in words else g.FIELD_SLUGS
     if (
         len(words) < 3
-        or not all(n in g.FIELD_SLUGS or w in g.FIELD_SLUGS for n, w in zip(names, words, strict=True))
+        or not all(n in slugs or w in slugs for n, w in zip(names, words, strict=True))
         or pairs & g.FIELD_SLUGS
     ):
         return [text]

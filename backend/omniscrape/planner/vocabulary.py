@@ -210,6 +210,7 @@ DOCUMENT_COVERED = frozenset(
 # --------------------------------------------------------------------------- fields
 
 ALIASES: dict[str, str] = {
+    "dayopen": "open",  # see name_market_terms()
     "e_mail": "email", "mail": "email", "email_address": "email", "mail_address": "email", "e_mail_address": "email", "contact_email": "email",
     "phone_number": "phone", "telephone": "phone", "telephone_number": "phone", "tel": "phone", "phone_no": "phone", "mobile": "phone", "mobile_number": "phone", "contact_number": "phone", "cell_phone": "phone",
     "meta_title": "page_title", "title_tag": "page_title", "seo_title": "page_title", "meta_desc": "meta_description", "h1_heading": "h1", "h1_tag": "h1", "h1_title": "h1",

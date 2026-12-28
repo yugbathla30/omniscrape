@@ -24,7 +24,7 @@ from math import ceil
 
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -200,6 +200,22 @@ async def coins(request: Request) -> Response:
         {"id": "bit", "symbol": "bit", "price": 87000, "total_supply": 21000000},
     ]
     return JSONResponse(items)
+
+
+async def data_page(request: Request) -> Response:
+    """Links to a data file, and to a page about a file with such a name."""
+    return HTMLResponse(
+        '<!doctype html><title>Open data</title><h1>Open data</h1><p><a href="/data/stations.json">Stations</a> '
+        '<a href="/data/package.json">package.json</a></p>'
+    )
+
+
+async def data_file(request: Request) -> Response:
+    if request.path_params["name"] == "stations.json":
+        return JSONResponse([{"name": f"Station {n}", "platforms": n} for n in range(1, 6)])
+    return HTMLResponse(
+        "<!doctype html><html><title>package.json</title><h1>package.json</h1><p>The file of a project.</p></html>"
+    )
 
 
 async def jobs(request: Request) -> Response:
@@ -480,6 +496,8 @@ app = Starlette(
         Route("/api/v1/listings", listings),
         Route("/api/v1/feed", feed),
         Route("/api/v1/coins", coins),
+        Route("/data", data_page),
+        Route("/data/{name}", data_file),
         Route("/api/v1/catalog.xml", _xml(pages.catalog_xml)),
         Route("/api/secure/orders", orders),
         Route("/flaky", flaky),

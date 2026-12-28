@@ -12,8 +12,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-import orjson
-
+from omniscrape import jsonable
 from omniscrape.contracts import PageDocument, RecordDraft, SchemaSpec
 from omniscrape.extraction.dom import prepare
 from omniscrape.extraction.json_records import RecordArray, best_mapped, find_arrays
@@ -110,8 +109,8 @@ def loads(text: str) -> Any:
         return None
     for attempt in range(3):
         try:
-            return orjson.loads(text.encode("utf-8", "replace"))
-        except (orjson.JSONDecodeError, RecursionError):
+            return jsonable.loads(text)
+        except ValueError:
             text = (
                 _TRAILING_COMMA.sub(r"\1", _CONTROL_IN_STRING.sub(" ", text))
                 if attempt == 0

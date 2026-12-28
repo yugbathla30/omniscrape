@@ -4,10 +4,10 @@ import json
 
 import pytest
 
-from omniscrape.contracts import PageDocument
+from omniscrape.contracts import FieldSpec, PageDocument, SchemaSpec
 from omniscrape.enums import ErrorClass
 from omniscrape.extraction.dom import dom_of
-from omniscrape.extraction.pipeline import analyze_page
+from omniscrape.extraction.pipeline import analyze_page, extract_content
 from omniscrape.extraction.structured import extract_structured_records
 from omniscrape.extraction.tables import extract_table_rows
 
@@ -223,3 +223,32 @@ def test_menus_and_pieces_of_text_in_scripts_are_not_records():
 
     assert found(menu) == [] and found(story) == []
     assert len(found(funds)) == 8
+
+
+def test_a_table_read_into_named_fields_is_not_listed_a_second_time():
+    results = "<h2>Results</h2><table><tr><th>Company</th><th>Net income</th><th>Auditor</th></tr>" + "".join(
+        f"<tr><td>Company {n}</td><td>$ ({n},204)</td><td>Firm {n}</td></tr>" for n in range(1, 5)
+    )
+    offices = "<h2>Offices</h2><table><tr><th>City</th><th>Floors</th></tr>" + "".join(
+        f"<tr><td>City {n}</td><td>{n}</td></tr>" for n in range(1, 5)
+    )
+    doc = page(f"{results}</table>{offices}</table>")
+    wanted = SchemaSpec(
+        entity="company",
+        fields=[FieldSpec(name="company"), FieldSpec(name="net_income", type="currency")],
+    )
+    other = SchemaSpec(entity="ship", fields=[FieldSpec(name="tonnage", type="number")])
+
+    def kinds(schema, *data_types):
+        found = extract_content(doc, schema, {"custom", "tables", *data_types})
+        return sorted(
+            {"Company" if "Company" in r.data else "City" if "City" in r.data else "record" for r in found}
+        )
+
+    assert kinds(wanted) == ["City", "record"]
+    assert kinds(other) == ["City", "Company"]  # nothing fitted, so the rows are all there is
+    assert kinds(wanted, "articles") == [
+        "City",
+        "Company",
+        "record",
+    ]  # a guessed schema has no column for the auditor

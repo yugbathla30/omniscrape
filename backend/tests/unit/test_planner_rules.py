@@ -91,6 +91,17 @@ CASES = [
     Case("Extract the price. Name is required and price is optional.", "product", "price:currency name!#", "custom"),
     Case("Get each book's title, author and price; rating is optional", "book", "title!# author# price:currency rating:number", "custom"),
     Case("Skip products without a price", "product", "name# price!:currency", "custom"),
+    # "open" as a price, not as a verb or as in "open jobs"
+    Case("Get date, open, high, low, close and volume of every row.", "item", "date#:date open:number high:number low:number close:number volume:number", "custom"),
+    Case("Get date, open, high, low, close from the table", "item", "date#:date open:number high:number low:number close:number", "custom tables"),
+    Case("Get the open, high, low and close price for every date", "item", "date#:date open:number high:number low:number close:number", "custom"),
+    Case("Get last, open, high/low and previous close of each stock", "stock", "name# last:number open:number high:number low:number previous_close:number", "custom"),
+    Case("Extract the daily OHLC data with volume", "item", "date#:date open:number high:number low:number close:number volume:number", "custom"),
+    Case("Get strike, open interest, volume and ltp of every option", "option", "name# strike:number open_interest:number volume:number ltp:number", "custom"),
+    Case("Get high, low and last for every index", "index", "name# high:number low:number last:number", "custom"),
+    Case("Get name, open time and close time of every store", "store", "name!# open_time close_time", "custom"),
+    Case("Find all open jobs with title and location", "job_opening", "title!# location#", "custom"),
+    Case("Open each listing and get its title, price and volume", "listing", "title!# price:currency volume", "custom"),
     Case("Get product names, prices, and whether it's in stock. Save it as CSV.", "product", "product_name!# price:currency in_stock:boolean", "custom"),
     # Things to leave out
     Case("Extract title, price, description but not the images", "product", "title!# price:currency description", "custom"),

@@ -1,6 +1,7 @@
 import type {
   BotType, DataType, ExportFormat, ExtractionPlan, FieldSpec, FieldType, JobConfig, JobCreate, JobOut, RenderMode, SchemaSpec, SystemInfo,
 } from "@/lib/types";
+import { jobName } from "@/lib/format";
 import { parseUrls } from "@/lib/url";
 
 /** One row of the field editor. Text inputs hold "" where the API wants null. */
@@ -314,7 +315,7 @@ export function buildJob(form: JobForm, limits?: SystemInfo["limits"]): { payloa
   };
   return {
     payload: {
-      name: form.name.trim() || null,
+      name: form.name.trim() || jobName(urls[0]!),
       project_id: form.projectId || null,
       schema_id: form.schemaId,
       instruction: form.instruction.trim(),

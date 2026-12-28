@@ -13,7 +13,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-import orjson
 import psycopg
 import pytest
 from openpyxl import load_workbook
@@ -361,7 +360,7 @@ async def test_lifecycle(db, redis, anna: Account, ben: Account, job):
         await run_export(uuid.UUID(created["id"]))
         events = []
         while message := await listener.get_message(timeout=0.3):
-            events.append(orjson.loads(message["data"]))
+            events.append(json.loads(message["data"]))
     assert [(event["type"], event["data"]["status"]) for event in events] == [
         ("export.updated", "running"),
         ("export.updated", "completed"),

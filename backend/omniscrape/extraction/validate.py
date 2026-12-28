@@ -20,8 +20,10 @@ ambiguous_date, approximate_date, suspicious, truncated.
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -39,6 +41,7 @@ from omniscrape.extraction.text import (
     tokens,
     unique,
 )
+from omniscrape.extraction.vocab import CONCEPTS
 from omniscrape.jsonable import dumps
 
 Issue = dict[str, str]
@@ -91,7 +94,9 @@ def normalize_record(
     extra: dict[str, Any] = {}
     for fp in profile.fields:
         raw = data.get(fp.name)
-        value = None if _is_empty(raw) else _convert(fp, raw, issues, extra, source_url, now)
+        # "Not available" is no value, but for a yes or no it is the answer
+        answer = fp.spec.type is FieldType.BOOLEAN and values.parse_boolean(raw) is False
+        value = _convert(fp, raw, issues, extra, source_url, now) if answer or not _is_empty(raw) else None
         if value in (None, "", []):
             value = None
             if fp.spec.required and not any(issue["field"] == fp.name for issue in issues):
@@ -119,8 +124,13 @@ def _is_empty(value: Any) -> bool:
     )
 
 
-def _number(value: float) -> int | float:
-    return int(value) if float(value).is_integer() and abs(value) < 1e15 else float(f"{value:.12g}")
+def _number(value: float) -> int | float | None:
+    """Whole numbers as int. Nothing is rounded: above 2^53 a float no longer holds every digit, so it stays a float."""
+    if isinstance(value, int):
+        value = value if abs(value) < 1 << 63 else float(value) if abs(value) < 10**300 else math.inf
+    elif value.is_integer() and abs(value) < 1 << 53:
+        value = int(value)
+    return value if math.isfinite(value) else None
 
 
 def _convert(
@@ -147,10 +157,10 @@ def _convert(
         return _currency(fp, raw, line, issues, extra)
     if kind is FieldType.NUMBER:
         if isinstance(raw, (int, float)) and not isinstance(raw, bool):
-            number: float | None = float(raw)
+            number: float | None = _number(raw)
         else:
             number = values.find_rating(line) if fp.concept == "rating" else None
-            number = number if number is not None else _quantity(fp, line)
+            number = number if number is not None else _quantity(fp, line, issues)
         if number is None:
             wrong("a number")
             return None
@@ -158,12 +168,12 @@ def _convert(
             issues.append(_issue(fp.name, "suspicious", f"{_number(number)} is unusual for a rating"))
         return _number(number)
     if kind is FieldType.DATE:
-        found = values.parse_date(line, now)
+        found = values.parse_date(line, now, last=fp.concept in ("end_date", "deadline"))
         if not found:
             wrong("a date")
             return None
         if found.ambiguous:
-            code = "approximate_date" if "older" in found.ambiguous else "ambiguous_date"
+            code = "approximate_date" if re.search("older|given by", found.ambiguous) else "ambiguous_date"
             issues.append(_issue(fp.name, code, f"“{shorten(line, 40)}”: {found.ambiguous}"))
         _check_date(fp, found.iso, issues, now)
         return found.iso
@@ -188,7 +198,7 @@ def _convert(
             wrong("yes or no")
         return flag
     if isinstance(raw, (int, float)) and not isinstance(raw, bool):
-        return _number(float(raw)) if fp.concept not in ("title", "sku", "id", "phone") else str(raw)
+        return _number(raw) if fp.concept not in ("title", "sku", "id", "phone") else str(raw)
     return _text(fp, text, line, issues)
 
 
@@ -206,24 +216,77 @@ def _text(fp: FieldProfile, text: str, line: str, issues: list[Issue]) -> str:
     return value
 
 
-def _quantity(fp: FieldProfile, line: str) -> float | None:
-    number = values.parse_quantity(line)
+# What the words of a field name say about its numbers. Lengths and weights: "2.5m" is no million. Things that are counted, and
+# years: "(128)" is not minus 128. Accounts: there it is, and "5 m" is five million. Groups: their size is no length.
+_MEASURED = frozenset(
+    [
+        "height", "width", "length", "depth", "distance", "altitude", "elevation", "diameter", "radius",
+        "circumference", "perimeter", "thickness", "size", "area", "surface", "floor", "plot", "weight", "mass",
+        "payload", "tonnage", "displacement", "wingspan", "draught", "höhe", "breite", "länge", "tiefe", "fläche",
+        "größe", "gewicht", "hauteur", "largeur", "longueur", "profondeur", "poids", "superficie", "altura",
+        "ancho", "largo", "peso", "altezza", "larghezza", "lunghezza", "hoogte", "breedte", "lengte",
+    ]
+)  # fmt: skip
+_COUNTED = frozenset(
+    [
+        "count", "number", "review", "rating", "vote", "comment", "reply", "answer", "question", "like", "share",
+        "follower", "subscriber", "member", "user", "customer", "view", "visitor", "download", "install", "sale",
+        "unit", "item", "product", "article", "job", "stock", "quantity", "seat", "room", "bed", "page", "photo",
+        "employee", "year", "age", "founded", "established", "released", "born", "runtime", "duration", "minute",
+        "hour", "rank", "ranking", "position", "score", "point", "season", "episode", "chapter", "edition",
+    ]
+)  # fmt: skip
+_ACCOUNTS = frozenset(
+    [
+        "revenue", "income", "profit", "loss", "earning", "eps", "ebitda", "ebit", "cash", "flow", "change",
+        "return", "balance", "equity", "margin", "growth", "net", "gain", "variance", "amount", "expense", "cost",
+        "tax", "interest", "debt", "asset", "liability", "deficit", "surplus", "difference", "adjustment",
+        "depreciation", "amortization", "impairment", "provision", "charge", "operating", "budget", "funding",
+        "capital", "turnover",
+    ]
+)  # fmt: skip
+_GROUPS = frozenset(["company", "fund", "market", "team", "audience", "population", "people"])
+_NEVER_NEGATIVE = frozenset(
+    ["price", "old_price", "salary", "rating", "review_count", "volume", "average_volume"]
+)
+_REPORTED_PERIOD = re.compile(
+    r"(?:^|_)(?:fy|q[1-4]|[1-4]q|h[12]|ttm|ltm|ytd)(?:_|\d|$)|(?:19|20)\d{2}"
+)  # "fy_2023", "q4", "2023"
+
+
+def _quantity(fp: FieldProfile, line: str, issues: list[Issue]) -> float | None:
+    words = set(fp.words)
+    known = fp.concept in CONCEPTS and CONCEPTS[fp.concept].kind in (FieldType.NUMBER, FieldType.CURRENCY)
+    measured = bool(words & _MEASURED) and not (known or words & _GROUPS)
+    counted = not measured and (bool(words & _COUNTED) or fp.concept in _NEVER_NEGATIVE)
+    units = values.SPACED_UNITS
+    if words & {"temperature", "kelvin"}:
+        units = values.TEMPERATURE
+    elif measured:
+        units = values.LENGTH_OR_WEIGHT
+    elif known or counted or words & (_GROUPS | _ACCOUNTS):
+        units = None
+    accounts = True if words & _ACCOUNTS or _REPORTED_PERIOD.search(fp.name.lower()) else None
+    if accounts is None and (measured or counted):
+        accounts = False
+    number = values.parse_quantity(line, units=units, accounting=accounts)
+    if accounts is not False and number and number > 0 and re.fullmatch(r"\([^()]*\)", line.strip()):
+        issues.append(_issue(fp.name, "suspicious", f"{shorten(line, 40)} can also mean a negative number"))
     if number is not None and fp.concept in ("volume", "turnover", "market_cap") and _LAKH.search(line):
-        return number * 1e5  # "52.3L" on Indian markets. Anywhere else it would be litres
+        return values.multiply(number, 1e5)  # "52.3L" on Indian markets. Anywhere else it would be litres
     return number
 
 
 def _currency(fp: FieldProfile, raw: Any, line: str, issues: list[Issue], extra: dict[str, Any]) -> Any:
+    positive = fp.concept in _NEVER_NEGATIVE
     if isinstance(raw, (int, float)) and not isinstance(raw, bool):
-        money: values.Money | None = values.Money(float(raw), float(raw), None, None, line, 0, len(line))
+        money: values.Money | None = values.Money(raw, raw, None, None, line, 0, len(line))
     else:
-        money = values.find_money(line)
-        if money is None and re.fullmatch(
-            r"[-+−\d.,'’\s]{1,30}(?:[kKmMbBtT]|Cr\.?|[Cc]rores?|[Ll]akhs?|[Ll]acs?)?(?:\s?[-–—]\s?[\d.,'’\s]{1,20}[kKmM]?)?",
-            line,
-        ):
-            bare = next(values.iter_money(line, "XXX"), None)
-            money = values.Money(bare.low, bare.high, None, bare.period, line, 0, len(line)) if bare else None
+        money = values.find_money(line, accounting=not positive)
+        if money is None:  # an amount without its currency
+            bare = next(values.iter_money(line, "XXX", accounting=not positive), None)
+            if bare and not (line[: bare.start] + line[bare.end :]).strip(" +"):
+                money = replace(bare, currency=None)
     if money is None:
         issues.append(_issue(fp.name, "unparsed_amount", f"No amount in “{shorten(line, 60)}”"))
         return line
@@ -242,13 +305,13 @@ def _currency(fp: FieldProfile, raw: Any, line: str, issues: list[Issue], extra:
         extra[f"{name}_period"] = money.period
     for key in [key for key, value in extra.items() if value is None]:
         del extra[key]
-    if money.low < 0:
+    if money.low < 0 and positive:
         issues.append(_issue(name, "suspicious", "The amount is negative"))
     elif money.high > money.low * 20 and money.low > 0:
         issues.append(_issue(name, "suspicious", "The range is unusually wide"))
     elif fp.concept in _PAY and money.period == "year" and 0 < money.high < 1000:
         issues.append(_issue(name, "suspicious", "Unusually low for a yearly salary"))
-    return line if isinstance(raw, str) else _number(float(raw))
+    return line if isinstance(raw, str) else _number(raw)
 
 
 def _check_date(fp: FieldProfile, iso: str, issues: list[Issue], now: datetime | None) -> None:
@@ -621,7 +684,7 @@ def _money_range(value: Any) -> tuple[float, float, str | None, str | None] | No
     money = values.find_money(text)
     if money:
         return money.low, money.high, money.currency, money.period
-    number = values.parse_number(text)
+    number = values.parse_quantity(text, accounting=None)
     return (number, number, None, None) if number is not None else None
 
 

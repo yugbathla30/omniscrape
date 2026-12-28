@@ -59,6 +59,7 @@ export function secondsBetween(start: string | null | undefined, end: string | n
 }
 
 const dateTime = new Intl.DateTimeFormat(LOCALE, { dateStyle: "medium", timeStyle: "short" });
+const shortDay = new Intl.DateTimeFormat(LOCALE, { month: "short", day: "numeric" });
 const dayTime = new Intl.DateTimeFormat(LOCALE, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 const clock = new Intl.DateTimeFormat(LOCALE, { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 
@@ -82,6 +83,11 @@ export function formatDateTime(value: string | null | undefined): string {
 export function formatDayTime(value: string | null | undefined): string {
   const date = parse(value);
   return date ? dayTime.format(date) : "–";
+}
+
+/** What a crawl is called when nobody named it: the site, and the time on this person's clock. */
+export function jobName(url: string, now = new Date()): string {
+  return `${new URL(url).hostname.replace(/^www\./, "")}, ${shortDay.format(now)} ${now.toTimeString().slice(0, 5)}`;
 }
 
 export function formatClock(value: string | null | undefined): string {
@@ -112,10 +118,18 @@ export function humanize(value: string): string {
 }
 
 /** One line of text for any scraped value. */
+const plain = new Intl.NumberFormat("en", { useGrouping: false, maximumFractionDigits: 20 });
+
+/** All digits of a number, never as 1e-7. */
+export function formatNumber(value: number): string {
+  return plain.format(value);
+}
+
+/** A collected value for a table cell. Decimals are cut after six places, below 1 after six digits: 0.00000842 is a price too. */
 export function formatValue(value: unknown): string {
   if (value == null) return "";
   if (typeof value === "string") return value;
-  if (typeof value === "number") return Number.isInteger(value) ? String(value) : String(+value.toFixed(6));
+  if (typeof value === "number") return formatNumber(Number.isInteger(value) ? value : +(Math.abs(value) < 1 ? value.toPrecision(6) : value.toFixed(6)));
   if (typeof value === "boolean") return value ? "Yes" : "No";
   if (Array.isArray(value)) return value.map((item) => (item !== null && typeof item === "object" ? JSON.stringify(item) : formatValue(item))).join(", ");
   return JSON.stringify(value);

@@ -67,6 +67,11 @@ class ApiBot(Bot):
                 result.headers,
             )
         if "html" in content_type:
+            # A link such as "package.json" on a site for code opens a page about the file
+            pages = ctx.job_kinds & {TargetKind.PAGE, TargetKind.RENDER}
+            if target.depth and pages and ctx.scope.allows(target.url) and b"<html" in body[:5000].lower():
+                await self._hand_over(target)
+                return
             raise FetchError(
                 "This address returns a web page, not data", ErrorClass.UNSUPPORTED_CONTENT, url=target.url
             )
@@ -136,3 +141,12 @@ class ApiBot(Bot):
             next=following[:3] or None,
         )
         await ctx.announce_records(records)
+
+    async def _hand_over(self, target: CrawlTarget) -> None:
+        ctx = self.ctx
+        page = new_target(
+            page_kind(ctx.config, ctx.job_kinds), target.url, depth=target.depth, priority=target.priority
+        )
+        async with session_scope() as session:
+            await frontier.reassign(session, target, ctx.bot_id, page)
+        ctx.log("info", "page.handed_over", f"A web page, not data: {target.url}", url=target.url)

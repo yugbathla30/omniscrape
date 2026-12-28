@@ -182,7 +182,10 @@ def extract_content(
     if "articles" in data_types:
         records += extract_article(doc)
     if "tables" in data_types:
-        records += extract_table_rows(doc)
+        # Where the fields are named, the rows of their table would come twice. In a crawl of everything the schema is a guess,
+        # and the rows also hold the columns it lacks.
+        named = "custom" in data_types and "articles" not in data_types
+        records += extract_table_rows(doc, schema if named else None, base_url(doc))
     if "comments" in data_types:
         records += extract_comments(doc)
     return _finish(records, doc)

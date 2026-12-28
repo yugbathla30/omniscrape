@@ -6,8 +6,10 @@ Every pattern uses bounded repeats, so hostile input can't make them slow.
 
 from __future__ import annotations
 
+import math
 import re
-from dataclasses import dataclass
+import unicodedata
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from functools import lru_cache
 
@@ -75,15 +77,46 @@ _CUR = (
     + "|".join(_CODES)
     + r")\b)"
 )
-# "1,234.56", "1.234,56", "2,45,678.90" (Indian grouping), "0.00001234"
+# "1,234.56", "1.234,56", "2,45,678.90" (Indian grouping), "1 234,56", ".5", "0.00001234", "4.2e-7"
 _NUM = (
-    r"(?:\d{1,2}(?:,\d{2}){1,5},\d{3}(?:\.\d{1,8})?(?!\d)"
-    r"|\d{1,3}(?:[.,'’\u00a0\u202f ]\d{3}){1,4}(?:[.,]\d{1,8})?(?!\d)|\d{1,15}(?:[.,]\d{1,12})?)"
+    r"(?<!\d)(?:\d{1,2}(?:,\d{2}){1,9},\d{3}(?:\.\d{1,300})?"
+    r"|\d{1,3}(?:[.,'’\u00a0\u202f ]\d{3}){1,12}(?:[.,]\d{1,300})?"
+    r"|(?:\d{1,300}(?:[.,]\d{1,300})?|(?<![\w.,])\.\d{1,300})(?:[eE][-+]?\d{1,3}(?!\w)|\s?[½¼¾⅓⅔⅛⅜⅝⅞]| [1-7]/[2-8](?![\d/]))?|[½¼¾⅓⅔⅛⅜⅝⅞])(?!\d)"
 )
-_SCALE = r"(?:\s?(?:[Ll](?:akh|ac)\s?(?:[Cc]rore|Cr|cr)|k|K|mn|Mn|MN|m|M|bn|Bn|BN|b|B|tn|Tn|TN|t|T|[Tt]housand|[Mm]illion|[Bb]illion|[Tt]rillion|Mio\.?|Tsd\.?|[Cc]rores?|CR|Cr\.?|cr\.?|[Ll]akhs?|[Ll]acs?)(?![A-Za-z]))"
+# What a letter or word after a number multiplies it by
+_FACTORS = {"k": 1e3, "l": 1e5, "cr": 1e7} | dict.fromkeys(("m", "mn", "mm"), 1e6)
+_FACTORS |= dict.fromkeys(("b", "bn", "md", "mds"), 1e9) | dict.fromkeys(("t", "tn", "bio"), 1e12)
+_SCALE_WORDS = {
+    1e3: "thousand thousands tausend tsd duizend tusen tusind mila tys тыс",
+    1e5: "lakh lakhs lac lacs लाख",
+    1e6: "million millions mio mln mill millionen millón millones milhão milhões milione milioni miljoen miljon miljoner milion miliony milionów milyon juta triệu млн",
+    1e7: "crore crores करोड़",
+    1e9: "billion billions bln mrd mia mld mlrd milliard milliards milliarde milliarden miliardo miliardi miljard miljarder miliard miliardy miliardów milyar miliar bilhão bilhões tỷ млрд",
+    1e12: "trillion trillions trln billionen billones biljoen trilhão trilhões trilyon triliun трлн",
+}  # fmt: skip
+_FACTORS |= {word: factor for factor, words in _SCALE_WORDS.items() for word in words.split()} | {
+    "mil millones": 1e9
+}
+_LAKH_CRORE = r"[Ll](?:akh|ac)s?\s?(?:[Cc]rores?|CR|[Cc]r)"  # "1.2 Lakh Cr"
+_SCALE = (
+    rf"(?:\s?(?:{_LAKH_CRORE}\.?|(?i:mil millones|"
+    + "|".join(sorted((w for words in _SCALE_WORDS.values() for w in words.split()), key=len, reverse=True))
+    + r")\.?|[kKmMbBtTL]|mn|Mn|MN|MM|bn|Bn|BN|tn|Tn|TN|Mds?|CR|[Cc]r\.?|Bio\.?(?=\s?(?:[€$£]|EUR|USD|CHF|Euro)))"
+    r"(?![A-Za-z\u00c0-\u024f0-9²³]))"
+)
+# Amounts in several parts that add up: "1億2,541万6,877", "3천만", "1 crore 20 lakh"
+_EAST = {"十": 10, "십": 10, "百": 1e2, "백": 1e2, "千": 1e3, "천": 1e3, "万": 1e4, "萬": 1e4, "만": 1e4, "億": 1e8, "亿": 1e8, "억": 1e8, "兆": 1e12, "조": 1e12}  # fmt: skip
+_EAST_UNIT = r"[十百千십백천]?[万萬만億亿억兆조]|[百千백천]"
+_PARTS = re.compile(rf"(?P<n>{_NUM})\s?(?P<k>{_EAST_UNIT}|[Cc]rores?|[Cc]r|[Ll]akhs?|[Ll]acs?)?")
+_AMOUNT = (
+    rf"(?:(?:{_NUM}\s?(?:{_EAST_UNIT})\s?){{1,5}}(?:(?:\d,\d{{3}}|\d{{1,4}})(?!\d|[.,]\d))?"
+    rf"|{_NUM}\s?(?:[Cc]rores?|[Cc]r\.?)\s(?:and\s)?{_NUM}\s?(?:[Ll]akhs?|[Ll]acs?)(?![A-Za-z])|{_NUM})"
+)
+_OWN = rf"(?!(?>{_NUM})(?!\s{{0,2}}{_CUR}))"  # in "5 ₹299" the sign belongs to 299, in "5 €10 €" to 5
 _MONEY = re.compile(
-    rf"(?P<c1>{_CUR})?\s{{0,2}}(?P<n1>{_NUM})(?P<k1>{_SCALE})?\s{{0,2}}(?P<c2>{_CUR})?"
-    rf"(?:\s{{0,3}}(?:-|–|—|~|to|bis|and|à|until)\s{{0,3}}(?P<c3>{_CUR})?\s{{0,2}}(?P<n2>{_NUM})(?P<k2>{_SCALE})?\s{{0,2}}(?P<c4>{_CUR})?)?"
+    rf"(?:(?P<c1>{_CUR})\s{{0,2}}(?:(?P<s1>[-−–])(?=[\d.])|(?P<o1>\()\s?)?)?(?P<n1>{_AMOUNT})(?:,[-–—]{{1,2}}(?!\d))?"
+    rf"(?P<k1>{_SCALE})?(?(o1)\s?\)(?P<k0>{_SCALE})?)\s{{0,2}}(?:(?P<c2>{_CUR}){_OWN})?"
+    rf"(?:\s{{0,3}}(?:-|–|—|~|to|bis|and|à|until)\s{{0,3}}(?P<c3>{_CUR})?\s{{0,2}}(?P<n2>{_AMOUNT})(?P<k2>{_SCALE})?\s{{0,2}}(?:(?P<c4>{_CUR}){_OWN})?)?"
 )
 _PERIOD = re.compile(
     r"^[^\w/]{0,3}(?:gross|brutto|brut|base)?[^\w/]{0,3}(?:(?:/|\bper\b|\ban?\b|\beach\b|\bpro\b|\bpar\b|\bpor\b|\bim\b)\s{0,2}"
@@ -97,16 +130,6 @@ _PERIODS = {
     "year": "year yr annum jahr an año anno yearly annually annual pa jährlich",
 }  # fmt: skip
 _PERIOD_OF = {word: period for period, words in _PERIODS.items() for word in words.split()}
-_THOUSAND = {"k", "thousand", "tsd"}
-_MILLION = {"m", "mn", "million", "mio"}
-_FACTORS = (
-    dict.fromkeys(_THOUSAND, 1e3)
-    | dict.fromkeys(_MILLION, 1e6)
-    | dict.fromkeys(("b", "bn", "billion"), 1e9)
-    | dict.fromkeys(("t", "tn", "trillion"), 1e12)
-    | dict.fromkeys(("lakh", "lakhs", "lac", "lacs"), 1e5)
-    | dict.fromkeys(("cr", "crore", "crores"), 1e7)
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,50 +145,75 @@ class Money:
 
 def parse_number(text: str) -> float | None:
     """First number in the text, whatever the locale: "1.234,56", "1,234.56", "12 000", "4,5"."""
-    match = re.search(rf"[-−]?\s?{_NUM}", text[:200])
-    return _to_float(match.group()) if match else None
+    match = re.search(rf"[-−]?\s?{_NUM}", text[:400])
+    return _to_number(match.group()) if match else None
 
 
-def _to_float(raw: str) -> float | None:
-    raw = raw.replace("−", "-")
-    negative = raw.lstrip().startswith("-")
-    raw = re.sub(r"[\s\u00a0\u202f'’-]", "", raw)
-    comma, dot = raw.rfind(","), raw.rfind(".")
+def _to_number(raw: str) -> float | None:
+    """One matched number. A whole one comes back as int, so that a long one keeps every digit."""
+    raw = raw.strip()
+    if raw[-1:] in tuple("½¼¾⅓⅔⅛⅜⅝⅞") or re.search(r"\d [1-7]/[2-8]$", raw):  # "4½", "1 1/2"
+        whole, part = (
+            (raw[:-1], unicodedata.numeric(raw[-1]))
+            if raw[-1] > "9"
+            else (raw[:-4], int(raw[-3]) / int(raw[-1]))
+        )
+        start = _to_number(whole) if whole.strip() else 0
+        return None if start is None else start - part if whole.startswith(("-", "−")) else start + part
+    digits, _, exponent = raw.replace("−", "-").lower().partition("e")
+    negative = digits.startswith("-")
+    spaced = re.search(r"\d[\s'’]\d", digits)  # "1 234,567": the comma can only be the decimal separator
+    digits = re.sub(r"[\s'’-]", "", digits)
+    comma, dot = digits.rfind(","), digits.rfind(".")
     if comma >= 0 and dot >= 0:  # the later one is the decimal separator
-        raw = raw.replace(",", "") if dot > comma else raw.replace(".", "").replace(",", ".")
+        digits = digits.replace(",", "") if dot > comma else digits.replace(".", "").replace(",", ".")
+    elif digits.count(",") > 1 or digits.count(".") > 1:
+        digits = digits.replace(",", "").replace(".", "")
     elif comma >= 0:
-        raw = raw.replace(",", "") if raw.count(",") > 1 or len(raw) - comma == 4 else raw.replace(",", ".")
-    elif raw.count(".") > 1:
-        raw = raw.replace(".", "")
+        thousands = len(digits) - comma == 4 and not spaced and not digits.startswith("0")
+        digits = digits.replace(",", "" if thousands else ".")
     try:
-        value = float(raw)
+        value = int(digits) if digits.isdecimal() and not exponent else float(f"{digits}e{exponent or 0}")
     except ValueError:
         return None
-    return -value if negative else value
+    if not abs(value) < 1 << 63:  # beyond what databases and JSON readers take as a whole number
+        value = float(value)
+    return (-value if negative else value) if math.isfinite(value) else None
+
+
+def multiply(value: float, factor: float) -> float:
+    """5.2 million is 5200000, not 5200000.000000001."""
+    whole = value * int(factor) if isinstance(value, int) else 0
+    return whole if whole and whole < 1 << 63 else float(f"{value * factor:.15g}")
 
 
 def _scaled(value: float, scale: str | None) -> float:
-    scale = (scale or "").strip().lower().rstrip(".")
-    if scale.startswith(("lakh", "lac")) and "cr" in scale:
-        return value * 1e12
-    return value * _FACTORS.get(scale, 1)
+    word = (scale or "").strip().lower().rstrip(".")
+    if not word:
+        return value
+    return multiply(value, 1e12 if re.fullmatch(_LAKH_CRORE, word) else _FACTORS[word])
 
 
-_QUANTITY = re.compile(rf"(?P<n>{_NUM})(?P<k>{_SCALE})?")
+# A letter that is a unit: "8,849 m" is a height and "24 t" a weight, while "52.3m" is a number of shares
+SPACED_UNITS = re.compile(r"\s[mt]")
+LENGTH_OR_WEIGHT = re.compile(r"\s?(?:[mtMT]|MM)")
+TEMPERATURE = re.compile(r"\s?[Kk]")
+_UNIT_AFTER = re.compile(
+    r"\s?(?:sq|square|m[²2³3]|km|ft\b|feet|miles?|acres?|ha\b|hectares?|kg|tons?\b|tonnes?)", re.I
+)
+_PER_TIME = re.compile(r"\s?/\s?(?:s|sec|min|h|hr|ha)\b")
 
 
-def parse_quantity(text: str) -> float | None:
-    """The first number with its sign and scale: "52.3M", "−1.25%", "₹1.2 Lakh Cr", "▼ 0.35", "(1,204)" as accountants write it."""
-    text = text[:200]
-    match = _QUANTITY.search(text)
-    value = _to_float(match["n"]) if match else None
-    if match is None or value is None:
-        return None
-    value = _scaled(value, match["k"])
-    before = text[: match.start()].rstrip().rstrip("$€£¥₹").rstrip()
-    in_brackets = before.endswith("(") and text[match.end() :].strip() == ")" and before.strip() == "("
-    negative = before.endswith(("-", "−", "–", "▼", "↓", "▾")) and not before[:-1].strip()[-1:].isalnum()
-    return -value if negative or in_brackets else value
+def parse_quantity(
+    text: str, *, units: re.Pattern[str] | None = None, accounting: bool | None = True
+) -> float | None:
+    """The first number with its sign and scale: "52.3M", "−1.25%", "₹1.2 Lakh Cr", "▼ 0.35", "(1,204)" as accountants write it.
+
+    `units` are the letters that are no scale here. `accounting` is False where "(128)" is 128, the number of reviews, and None
+    where nobody knows. Then only a bracket after the currency, "$ (39)", is a minus.
+    """
+    money = next(iter_money(text[:400], "XXX", units=units, accounting=accounting), None)
+    return money.low if money else None
 
 
 def _currency_of(symbol: str | None) -> str | None:
@@ -175,28 +223,67 @@ def _currency_of(symbol: str | None) -> str | None:
     return "CNY" if symbol == "RMB" else symbol if symbol in CURRENCY_CODES else _SYMBOLS.get(symbol)
 
 
-def iter_money(text: str, default_currency: str | None = None):
-    """Amounts that carry a currency, with their range and pay period."""
+_BLANK = " \t\u00a0\u202f"
+_BRACKETS = re.compile(rf"\s*\(\s?([^()]{{1,80}}?)\s?\)({_SCALE})?(\s?{_CUR})?\s*")
+
+
+def iter_money(
+    text: str,
+    default_currency: str | None = None,
+    *,
+    units: re.Pattern[str] | None = None,
+    accounting: bool | None = True,
+):
+    """Amounts that carry a currency, with their sign, range and pay period. A default currency stands in for a missing one."""
     text = text[:100_000]
-    for match in _MONEY.finditer(text):
-        symbol = match["c1"] or match["c2"] or match["c3"] or match["c4"]
+    if len(text) <= 120 and (whole := _BRACKETS.fullmatch(text)):  # "($4.5) million", "(1,204)"
+        inside = whole[1] + (whole[2] or "") + (whole[3] or "")
+        money = next(iter_money(inside, default_currency, units=units), None)
+        if money and (money.start, money.end, money.period) == (0, len(inside), None):
+            if accounting and money.low == money.high > 0:
+                money = replace(money, low=-money.low, high=-money.high)
+            yield replace(money, text=clean(text), start=0, end=len(text))
+            return
+    at = 0
+    while match := _MONEY.search(text, at):
+        at = match.end()
+        own = match["c1"] or match["c2"]
+        if match["c3"] and not own:  # "iPhone 15 - $799"
+            at = match.start("c3")
+            continue
+        symbol = own or match["c4"]
         if not symbol and not default_currency:
             continue
-        raw_low, raw_high = match["n1"], match["n2"]
+        start, end = match.span()
+        spaced = match["o1"] and text[match.end("c1")] != "("
+        if spaced and text[start:end].strip() != text.strip():  # "Revenue in USD (2023)"
+            continue
         currency = _currency_of(symbol) or default_currency
-        low = _amount(raw_low, currency)
-        high = _amount(raw_high, currency) if raw_high else None
+        low = _amount(match["n1"], currency)
+        high = _amount(match["n2"], currency) if match["n2"] else None
         if low is None:
             continue
-        end = match.end()
+        scale = match["k1"] or match["k0"]
+        if scale and units and not symbol and _is_unit(scale, text[match.end("k1") :][:20], units):
+            scale = None
+        letter = (scale or "").strip()
+        if letter == "T" and match["c2"] == "€":  # German reports count in thousands of euros
+            scale = "k"
+        if letter == "L" and (currency != "INR" or low >= 100):
+            # "₹85 L" are lakh, but a hundred of them would be a crore: "₹299 L" is a shirt in size L
+            scale, end = None, end if match["n2"] or match["c2"] else match.end("n1")
         if high is not None:
-            scale_low = match["k1"] or (match["k2"] if low < 1000 and low <= high else None)
-            low, high = _scaled(low, scale_low), _scaled(high, match["k2"])
-            if high < low:  # "$5 - 3 pieces" is not a range
-                high, end = None, match.start("n2") if not match["c3"] else match.start("c3")
-        else:
-            low = _scaled(low, match["k1"])
-        start = match.start()
+            scale = scale or (match["k2"] if low < 1000 and low <= high else None)
+            high = _scaled(high, match["k2"])
+        low = _scaled(low, scale)
+        minus = None if match["s1"] or match["o1"] else _minus_before(text, start, end, high is not None)
+        if match["s1"] or (match["o1"] and accounting is not False) or minus is not None:
+            low = -low
+            start = start if minus is None else minus
+        other = match["c3"] and _currency_of(match["c3"]) != currency
+        if high is not None and (high < low or match["o1"] or other):  # "$5 - 3 pieces" is not a range
+            high = None
+            at = end = match.start("c3") if match["c3"] else match.start("n2")
         display = text[start:end]
         display = re.sub(r"\s*(?:-|–|—|~|to|bis|and|à|until)?\s*$", "", display) if high is None else display
         end = start + len(display)
@@ -212,6 +299,34 @@ def iter_money(text: str, default_currency: str | None = None):
         )
 
 
+def _is_unit(scale: str, rest: str, units: re.Pattern[str]) -> bool:
+    letter = scale.strip()
+    if letter in ("m", "t") and _PER_TIME.match(rest):  # "12 m/s", "24t/h"
+        return True
+    return units.fullmatch(scale) is not None and not _UNIT_AFTER.match(rest)  # "1.2M sq ft" is 1.2 million
+
+
+def _minus_before(text: str, start: int, end: int, ranged: bool) -> int | None:
+    """Where the minus sign of the amount at `start` is. A dash after a word or an amount only separates: "A-12", "Pro – $5"."""
+    gap = start
+    while start - gap < 3 and gap > 0 and text[gap - 1] in _BLANK:
+        gap -= 1
+    sign = gap - 1
+    if sign < 0 or text[sign] not in "-−–▼▾↓":
+        return None
+    if text[sign] in "▼▾↓":
+        return sign
+    last = text[sign - 1] if sign else ""
+    if last == ":" and (gap < start or not text[start].isdigit()):  # "Salary:- ₹25,000"
+        return None
+    if gap == start:  # "-$5"
+        return None if last.isalnum() or last in tuple(")%-−–$€£¥₹") else sign
+    # "- $5" is a minus if nothing else is there, otherwise the bullet of a list or the dash after a name
+    before = text[max(0, sign - 40) : sign].rstrip(_BLANK)
+    alone = (not before and sign <= 40) or before.endswith(":")
+    return sign if alone and not ranged and not re.search(r"[^\W\d_]", text[end : end + 40]) else None
+
+
 # Where "120.000" is a hundred and twenty thousand. Without one of these, a single dot is a decimal point.
 _DOT_THOUSANDS = frozenset(
     ["EUR", "BRL", "IDR", "TRY", "DKK", "NOK", "SEK", "ISK", "PLN", "CZK", "HUF", "RON", "ARS", "CLP", "COP", "VND"]
@@ -220,8 +335,17 @@ _DOT_THOUSANDS = frozenset(
 
 def _amount(raw: str, currency: str | None) -> float | None:
     if currency in _DOT_THOUSANDS and re.fullmatch(r"[1-9]\d{0,2}\.\d{3}", raw):
-        return float(raw.replace(".", ""))
-    return _to_float(raw)
+        return int(raw.replace(".", ""))
+    if not re.search(r"[^\W\d_eE]", raw):
+        return _to_number(raw)
+    total: float = 0
+    for part in _PARTS.finditer(raw):
+        value, unit = _to_number(part["n"]), (part["k"] or "").lower()
+        if value is None:
+            return None
+        factor = math.prod(map(_EAST.get, unit)) if unit[-1:] in _EAST else _FACTORS.get(unit, 1)
+        total += multiply(value, factor)
+    return total
 
 
 def is_pay(money: Money) -> bool:
@@ -229,8 +353,8 @@ def is_pay(money: Money) -> bool:
     return money.period in ("hour", "day", "week", "month", "year") or money.high >= 8000
 
 
-def find_money(text: str) -> Money | None:
-    return next(iter_money(text), None)
+def find_money(text: str, *, accounting: bool = True) -> Money | None:
+    return next(iter_money(text, accounting=accounting), None)
 
 
 _MONEY_LEAD = re.compile(
@@ -262,7 +386,7 @@ _MONTHS = {
 }  # fmt: skip
 _MONTH_OF = {name: number for number, names in _MONTHS.items() for name in names.split()}
 _MON = "(?P<mon>" + "|".join(sorted(_MONTH_OF, key=len, reverse=True)) + r")\b\.?"
-_TIME = r"(?:[T ,]{1,3}(?:at |um |à )?(?P<h>\d{1,2}):(?P<mi>\d{2})(?::(?P<s>\d{2})(?:\.\d{1,9})?)?\s?(?P<ap>[ap]\.?m\b\.?)?\s?(?P<tz>Z|UTC|GMT|[+-]\d{2}:?\d{2})?)?"
+_TIME = r"(?:[T ,]{1,3}(?:at |um |à )?(?P<h>\d{1,2}):(?P<mi>\d{2})(?::(?P<s>\d{2})(?:\.\d{1,9})?)?\s?(?P<ap>[ap]\.?m\b\.?)?\s?(?P<tz>(?:UTC|GMT)?[+-]\d{2}:?\d{2}|Z|UTC|GMT)?)?"
 _ISO = re.compile(r"(?<!\d)(?P<y>(?:19|20)\d{2})[-/.](?P<m>\d{1,2})[-/.](?P<d>\d{1,2})(?!\d)" + _TIME)
 # A whole value. Long price series start before 1900 and often name only the month.
 _ISO_MONTH = re.compile(r"(?:1[5-9]|20)\d{2}-(?:0[1-9]|1[0-2])")
@@ -271,7 +395,7 @@ _NUMERIC = re.compile(
     r"(?<![\d.])(?P<a>\d{1,2})(?P<sep>[/.-])(?P<b>\d{1,2})(?P=sep)(?P<y>(?:19|20)\d{2}|\d{2})(?![\d])" + _TIME
 )
 _DAY_MONTH = re.compile(
-    rf"(?<![\d.])(?P<d>\d{{1,2}})(?:st|nd|rd|th|\.|º|er)?\s{{0,2}}(?:de |of |-)?{_MON}(?:,|\s|-|de |of |\.){{0,4}}(?P<y>(?:19|20)\d{{2}})?(?!\d)"
+    rf"(?<![\d.:])(?P<d>\d{{1,2}})(?:st|nd|rd|th|\.|º|er)?\s{{0,2}}(?:de |of |-|/)?{_MON}(?:,|\s|-|/|de |of |\.){{0,4}}(?P<y>(?:19|20)\d{{2}})?(?!\d)"
     + _TIME,
     re.I,
 )
@@ -291,6 +415,38 @@ _WORDS = re.compile(
     re.I,
 )
 _UNIX = re.compile(r"\d{10}(?:\d{3})?")
+_NTH = r"(?:st|nd|rd|th|\.)?"
+_DASH = r"\s?(?:-|–|—|to|bis|until|&|and)\s?"
+_MONTH_NAME = _MON.replace("(?P<mon>", "(?:")
+# What follows the first day of "May 1-3, 2024", "28 Dec – 3 Jan 2025" and "Dec 28 – Jan 3, 2025"
+_UP_TO = re.compile(
+    rf"{_DASH}(?:(?P<before>{_MONTH_NAME})\s?)?(?P<d>\d{{1,2}}){_NTH}(?!\d)(?:[\s-]?(?:of |de )?(?P<after>{_MONTH_NAME}))?"
+    r"(?:(?:,?\s{1,2}|-)(?P<y>(?:19|20)\d{2})(?!\d)|-(?P<yy>\d{2})(?![\d-]))?",
+    re.I,
+)
+# The "1–" of "1–3 May 2024", but not the number in "Lecture 1 – 3 May 2024"
+_FROM_DAY = re.compile(
+    rf"(?:^|[^\w\s.:/-]\s?|[.:]\s|\b(?:from|vom|du|del|dal|on|am|dates?|mon|tue|wed|thu|fri|sat|sun|mo|di|mi|do|fr|sa|so)\.?\s)(?P<d>\d{{1,2}}){_NTH}{_DASH}$",
+    re.I,
+)
+_CLOCK = re.compile(_TIME)
+_SHORT_YEAR = re.compile(r"-(?P<a>\d{2})(?![\d-])|,?\s?['’](?P<b>\d{2})(?!\d)")
+# Whole values only: "02 Jan 24", "May-24", "05/2024", "Q1 2024", "2024-W12", "in 3 days"
+_DAY_MONTH_SHORT = re.compile(rf"(?P<d>\d{{1,2}})[ ./]{{1,2}}{_MON}[ ./]{{1,2}}(?P<y>\d{{2}})", re.I)
+_MONTH_SHORT = re.compile(rf"{_MON}\s?[-'’]\s?(?P<y>\d{{2}})", re.I)
+_MONTH_NUMBER = re.compile(
+    r"(?P<m>0?[1-9]|1[0-2])[/.-](?P<y>(?:19|20)\d{2})|(?P<y2>(?:19|20)\d{2})[/.](?P<m2>0[1-9]|1[0-2])"
+)
+_QUARTER = re.compile(
+    r"(?:Q(?P<q>[1-4])[ ,/-]{1,2}(?P<y>(?:19|20)\d{2})|(?P<y2>(?:19|20)\d{2})[ -]?Q(?P<q2>[1-4]))", re.I
+)
+_WEEK = re.compile(
+    r"(?P<y>(?:19|20)\d{2})[ -]?W(?P<w>\d{2})|(?:W|week |KW ?)(?P<w2>\d{1,2})[ ,/]{1,2}(?P<y2>(?:19|20)\d{2})",
+    re.I,
+)
+_AHEAD = re.compile(
+    rf"(?:.*\s)?(?:in|dans|en)\s(?P<n>\d{{1,3}}|an?|one|einem|einer|un|une|una)\s{_UNIT}", re.I
+)
 _DATE_NOISE = frozenset(
     [
         "posted",
@@ -360,46 +516,113 @@ class ParsedDate:
     relative: bool = False
 
 
-def _build(match: re.Match[str], year: int, month: int, day: int, **extra: object) -> ParsedDate | None:
+def _build(
+    match: re.Match[str], year: int, month: int, day: int, clock: re.Match[str] | None = None, **extra: object
+) -> ParsedDate | None:
+    """The date of a match. `clock` is a second match, for a time of day that comes after a year the first one did not see."""
     try:
         value = date(year, month, day)
     except ValueError:
         return None
-    groups = match.groupdict()
-    iso, end = value.isoformat(), match.end()
+    groups = (clock or match).groupdict()
+    iso, end = value.isoformat(), (clock or match).end()
     if groups.get("h"):
         hour, minute, second = int(groups["h"]), int(groups["mi"]), int(groups["s"] or 0)
         half = (groups["ap"] or "").lower()[:1]
         hour = hour % 12 + (12 if half == "p" else 0) if half else hour
         if hour < 24 and minute < 60 and second < 60 and (hour or minute or second):
             zone = (groups["tz"] or "").upper()
+            zone = zone if zone in ("UTC", "GMT") else zone.removeprefix("UTC").removeprefix("GMT")
             zone = "+00:00" if zone in ("Z", "UTC", "GMT") else zone[:3] + ":" + zone[-2:] if zone else ""
             iso += f"T{hour:02}:{minute:02}:{second:02}{zone}"
     return ParsedDate(iso, match.start(), end, **extra)  # type: ignore[arg-type]
 
 
-def find_date(text: str, now: datetime | None = None) -> ParsedDate | None:
-    """First date in the text. Handles ISO, numeric, month names in six languages, and "3 days ago"."""
+def find_date(text: str, now: datetime | None = None, *, last: bool = False) -> ParsedDate | None:
+    """First date in the text. Handles ISO, numeric, month names in six languages, and "3 days ago".
+
+    Of a range such as "May 1-3, 2024" it is the first day, or with `last` the final one.
+    """
     text = text[:2000]
     if not text:
         return None
-    if (match := _ISO.search(text)) and (
-        found := _build(match, int(match["y"]), int(match["m"]), int(match["d"]))
-    ):
+    if last:
+        days = [found for match in _ISO.finditer(text) if (found := _build(match, *_ymd(match)))]
+        days = days or [found for match in _NUMERIC.finditer(text) if (found := _numeric(match))]
+        if len(days) > 1:
+            return days[-1]
+    if (match := _ISO.search(text)) and (found := _build(match, *_ymd(match))):
         return found
     for pattern in (_DAY_MONTH, _MONTH_DAY):
         for match in pattern.finditer(text):
             month, day = _MONTH_OF[match["mon"].lower()], int(match["d"])
+            clock, until = None, _up_to(text, match.end(), bool(match["y"]))
             if match["y"]:
-                if found := _build(match, int(match["y"]), month, day):
-                    return found
-            elif found := _nearest_year(match, month, day, now):
-                return found
+                year = int(match["y"])
+            elif short := _short_year(text, match):
+                year, clock = short
+                until = _up_to(text, clock.end(), True)
+            elif until and until.year:  # "28 Dec – 3 Jan 2025" begins in 2024
+                year = until.year - ((until.month or 12) < month)
+            else:
+                year = None
+            before = _FROM_DAY.search(text[: match.start()]) if pattern is _DAY_MONTH else None
+            if before and not last:
+                day = min(day, int(before["d"]))
+            if year:
+                found = _build(match, year, month, day, clock)
+            else:
+                found = _nearest_year(match, month, day, now)
+            if not found:
+                continue
+            if before:
+                found = replace(found, start=before.start("d"))
+            if until and last:
+                year = until.year or int(found.iso[:4]) + ((until.month or 12) < month)
+                final = _build(until.match, year, until.month or month, until.day, ambiguous=found.ambiguous)
+                found = replace(final, start=found.start) if final else found
+            return replace(found, end=until.match.end()) if until else found
     if match := _MONTH_YEAR.search(text):
         return ParsedDate(f"{match['y']}-{_MONTH_OF[match['mon'].lower()]:02}", match.start(), match.end())
     if (match := _NUMERIC.search(text)) and (found := _numeric(match)):
         return found
     return _relative(text, now)
+
+
+def _ymd(match: re.Match[str]) -> tuple[int, int, int]:
+    return int(match["y"]), int(match["m"]), int(match["d"])
+
+
+@dataclass(frozen=True, slots=True)
+class _RangeEnd:
+    match: re.Match[str]
+    day: int
+    month: int | None
+    year: int | None
+
+
+def _up_to(text: str, end: int, dated: bool) -> _RangeEnd | None:
+    """The "-3, 2024" after "May 1". After a full date a bare number is something else."""
+    match = _UP_TO.match(text, len(text[:end].rstrip()))
+    name = (match["before"] or match["after"] or "").rstrip(".").lower() if match else ""
+    if not match or (dated and not name):
+        return None
+    year = int(match["y"]) if match["y"] else _century(int(match["yy"])) if match["yy"] else None
+    return _RangeEnd(match, int(match["d"]), _MONTH_OF[name] if name else None, year)
+
+
+def _short_year(text: str, match: re.Match[str]) -> tuple[int, re.Match[str]] | None:
+    """The year of "1-May-24" and "May 1, '24", with the time of day behind it."""
+    short = _SHORT_YEAR.match(text, match.end())
+    hyphens = match.start("d") < match.start("mon") and text[match.end("d") : match.end("d") + 1] == "-"
+    if not short or not (short["b"] or hyphens):
+        return None
+    clock = _CLOCK.match(text, short.end())
+    return (_century(int(short["a"] or short["b"])), clock) if clock else None
+
+
+def _century(year: int) -> int:
+    return year + (2000 if year < 70 else 1900)
 
 
 def _nearest_year(match: re.Match[str], month: int, day: int, now: datetime | None) -> ParsedDate | None:
@@ -422,7 +645,7 @@ def _numeric(match: re.Match[str]) -> ParsedDate | None:
             pass
         elif len(match["a"]) == 1 and len(match["b"]) == 1:
             return None  # 1-2-34 is more often a code than a date
-        year += 2000 if year < 70 else 1900
+        year = _century(year)
     if first > 12 or match["sep"] == ".":
         return _build(match, year, second, first)
     if second > 12:
@@ -433,29 +656,33 @@ def _numeric(match: re.Match[str]) -> ParsedDate | None:
     return _build(match, year, second, first, ambiguous=note and f"{note}, read as day-month")
 
 
+def _span_of(number: str, unit: str) -> timedelta:
+    count, unit = int(number) if number.isdigit() else 1, unit.lower()
+    if unit.startswith(("mo", "mes")):
+        days = 30.44 * count
+    elif unit.startswith(("y", "jahr", "an", "añ")):
+        days = 365.25 * count
+    elif unit.startswith(("w", "sem")):
+        days = 7 * count
+    elif unit.startswith(("d", "t", "j")):
+        days = count
+    elif unit.startswith(("h", "st")):
+        days = count / 24
+    else:
+        days = count / 1440
+    return timedelta(days=days)
+
+
 def _relative(text: str, now: datetime | None) -> ParsedDate | None:
     current = now or datetime.now(UTC)
     if match := _AGO.search(text):
-        raw = (match["n"] or match["n2"]).lower()
-        count = int(raw) if raw.isdigit() else 1
-        unit = (match["u"] or match["u2"]).lower()
-        if unit.startswith(("mo", "mes")):
-            days = 30.44 * count
-        elif unit.startswith(("y", "jahr", "an", "añ")):
-            days = 365.25 * count
-        elif unit.startswith(("w", "sem")):
-            days = 7 * count
-        elif unit.startswith(("d", "t", "j")):
-            days = count
-        elif unit.startswith(("h", "st")):
-            days = count / 24
-        else:
-            days = count / 1440
-        when = current - timedelta(days=days)
+        when = current - _span_of(match["n"] or match["n2"], match["u"] or match["u2"])
         note = "older than this date" if match["plus"] else ""
         return ParsedDate(when.date().isoformat(), match.start(), match.end(), note, relative=True)
     if match := _WORDS.search(text):
         word = match["w"].lower()
+        if word in ("hier", "morgen") and set(tokens(text)) - _DATE_NOISE - {word, "à", "um", "uhr"}:
+            return None  # German for "here", as in "Hier klicken", and for "morning"
         shift = (
             -1
             if word in ("yesterday", "gestern", "hier", "ayer")
@@ -478,6 +705,33 @@ def _iso_value(text: str) -> ParsedDate | None:
     return None
 
 
+def _whole_value(text: str, now: datetime | None) -> ParsedDate | None:
+    """Notations that only mean a date when nothing else is there."""
+    end = len(text)
+    if match := _DAY_MONTH_SHORT.fullmatch(text):
+        return _build(match, _century(int(match["y"])), _MONTH_OF[match["mon"].lower()], int(match["d"]))
+    if match := _MONTH_SHORT.fullmatch(text):
+        month = f"{_century(int(match['y']))}-{_MONTH_OF[match['mon'].lower()]:02}"
+        return ParsedDate(month, 0, end, "" if "'" in text or "’" in text else "read as month and year")
+    if match := _MONTH_NUMBER.fullmatch(text):
+        return ParsedDate(f"{match['y'] or match['y2']}-{int(match['m'] or match['m2']):02}", 0, end)
+    if match := _QUARTER.fullmatch(text):
+        month = int(match["q"] or match["q2"]) * 3 - 2
+        return ParsedDate(
+            f"{match['y'] or match['y2']}-{month:02}", 0, end, "a quarter, given by its first month"
+        )
+    if match := _WEEK.fullmatch(text):
+        try:
+            monday = date.fromisocalendar(int(match["y"] or match["y2"]), int(match["w"] or match["w2"]), 1)
+        except ValueError:
+            return None
+        return ParsedDate(monday.isoformat(), 0, end, "a week, given by its Monday")
+    if match := _AHEAD.fullmatch(text):
+        when = (now or datetime.now(UTC)) + _span_of(match["n"], match["u"])
+        return ParsedDate(when.date().isoformat(), 0, end, relative=True)
+    return None
+
+
 def is_date(text: str) -> bool:
     """The whole value is a date, apart from words such as "Posted"."""
     if not 2 < len(text) <= 80:
@@ -493,29 +747,33 @@ def is_date(text: str) -> bool:
 
 @lru_cache(maxsize=2048)
 def parse_date_slow(text: str) -> str | None:
-    """dateparser covers languages and layouts the patterns above don't. Slow, so only for values that must be dates."""
-    if not 4 < len(text) <= 48 or not any(c.isdigit() for c in text) or not any(c.isalpha() for c in text):
+    """dateparser covers languages and layouts the patterns above don't. Slow, so only for values that must be dates.
+
+    It guesses when it can ("10-K 2024" is 10 October), so the text needs a day or a year and a word long enough for a month.
+    """
+    if (
+        not 4 < len(text) <= 48
+        or not re.search(r"\d", text)
+        or not re.search(r"[^\W\d_]{3}|[年月일년월]", text)
+    ):
         return None
     import dateparser
 
-    try:
-        found = dateparser.parse(
-            text,
-            settings={
-                "RETURN_AS_TIMEZONE_AWARE": False,
-                "PREFER_DAY_OF_MONTH": "first",
-                "REQUIRE_PARTS": ["month", "year"],
-            },
-        )
-    except Exception:  # third-party parser on hostile input
-        return None
-    if not found or not 1900 <= found.year <= 2100:
-        return None
-    return found.isoformat() if found.hour or found.minute else found.date().isoformat()
+    for parts in (["day", "month", "year"], ["month", "year"]):
+        settings = {"RETURN_AS_TIMEZONE_AWARE": False, "REQUIRE_PARTS": parts, "PARSERS": ["absolute-time"]}
+        try:
+            found = dateparser.parse(text, settings=settings)
+        except Exception:  # third-party parser on hostile input
+            return None
+        if found and 1900 <= found.year <= 2100:
+            if len(parts) == 2:
+                return f"{found:%Y-%m}"
+            return found.isoformat() if found.hour or found.minute else found.date().isoformat()
+    return None
 
 
-def parse_date(text: str, now: datetime | None = None) -> ParsedDate | None:
-    """Convert a value that is meant to be a date, including Unix timestamps."""
+def parse_date(text: str, now: datetime | None = None, *, last: bool = False) -> ParsedDate | None:
+    """Convert a value that is meant to be a date, including Unix timestamps. `last` asks for the end of a range."""
     text = clean(text, 200)
     if _UNIX.fullmatch(text):
         seconds = int(text[:10])
@@ -523,7 +781,7 @@ def parse_date(text: str, now: datetime | None = None) -> ParsedDate | None:
             return ParsedDate(datetime.fromtimestamp(seconds, UTC).isoformat(), 0, len(text))
     if re.fullmatch(r"(?:19|20)\d{6}", text):
         text = f"{text[:4]}-{text[4:6]}-{text[6:]}"
-    if found := _iso_value(text) or find_date(text, now):
+    if found := _iso_value(text) or _whole_value(text, now) or find_date(text, now, last=last):
         return found
     slow = parse_date_slow(text)
     return ParsedDate(slow, 0, len(text)) if slow else None
@@ -532,8 +790,8 @@ def parse_date(text: str, now: datetime | None = None) -> ParsedDate | None:
 # --------------------------------------------------------------------------- contact details
 
 EMAIL = re.compile(
-    r"(?<![\w.+-])[A-Za-z0-9][A-Za-z0-9._%+-]{0,63}@(?:[A-Za-z0-9-]{1,63}\.){1,5}[A-Za-z]{2,24}(?![\w-])"
-)
+    r"(?<![\w.+-])[A-Za-z0-9][A-Za-z0-9._%+-]{0,63}@(?:[A-Za-z0-9-]{1,63}\.){1,5}(?:[A-Z]{2,24}|[A-Za-z][a-z]{1,23})(?![a-z\d_-])"
+)  # the ending keeps to one case, for the "info@example.comPhone" of elements without a space between them
 _PHONE = re.compile(r"(?<![\w.,$€£-])(?:\+|00|\()?\d[\d ()./\u00a0–-]{5,20}\d(?![\w$€£%])")
 _IMAGE_NAME = re.compile(r"\.(?:png|jpe?g|gif|webp|svg)$", re.I)
 
@@ -558,9 +816,9 @@ def normalize_phone(text: str) -> str | None:
     text = re.sub(r"(?i)\s*(?:ext|x|durchwahl)\.?\s*\d{1,6}\s*$", "", text)
     text = text.replace("(0)", "")
     digits = re.sub(r"\D", "", text)
-    if not 5 <= len(digits) <= 15:
+    if not 5 <= len(digits) <= 15 or is_date(text):
         return None
-    if text.strip().startswith("+"):
+    if re.match(r"\D{0,20}\+", text):  # "tel:+1-212-555-0147", "(+49) 30 1234567"
         return "+" + digits
     return "+" + digits[2:] if digits.startswith("00") else digits
 
@@ -832,7 +1090,7 @@ def find_rating(text: str) -> float | None:
     """A score from "4.5 out of 5", "4/5", "4.5 stars" or "★★★★☆"."""
     text = text[:300]
     if match := _RATING.search(text):
-        return _to_float(match["v"] or match["v2"])
+        return _to_number(match["v"] or match["v2"])
     full = text.count("★") + text.count("⭐")
     return float(full) if 0 < full <= 5 and ("☆" in text or full == len(re.sub(r"\s", "", text))) else None
 
@@ -893,19 +1151,31 @@ _FALSE = frozenset(
 ) | {"out of stock", "sold out", "not available", "on-site", "on site"}
 
 
+_POSITIVE = (
+    r"(?:in stock|en stock|auf lager|vorrätig|lieferbar|verfügbar|disponible|disponibile|available|availability|remote"
+    r"|possible|allowed|offered|included|supported|yes|ja|oui|\d+ left)\b"
+)
+_NO = r"(?:\b(?:no|not|non|none|never|without|kein|keine|nicht|ohne|sans|pas|sin)\b|n[’']t\b|(?<![\d.,])0(?![\d.,]))"
+_SAYS_NO = re.compile(
+    rf"{_NO}(?:\W+\w+){{0,3}}?\W+(?:{_POSITIVE}|left\b)|\b(?:out of stock|sold out|unavailable|indisponible|discontinued|ausverkauft|vergriffen"
+    r"|agotado|épuisé|rupture|esaurito)\b"
+)
+_SAYS_YES = re.compile(rf"\b{_POSITIVE}")
+_SAYS_LATER = re.compile(r"\b(?:soon|back in|pre-?order|coming|notify|from \d|bald|ab \d|bientôt|pronto)\b")
+
+
 def parse_boolean(value: object) -> bool | None:
     if isinstance(value, bool):
         return value
     text = clean(value, 200).lower().rsplit("schema.org/", 1)[-1].strip(" .!")
+    text = re.sub(r"^[^:?]{1,40}[:?]\s*(?=\S)", "", text)  # "Remote: no"
     if text in _TRUE:
         return True
-    if text in _FALSE:
+    if text in _FALSE or _SAYS_NO.search(text):
         return False
-    if re.search(r"\b(?:out of stock|sold out|unavailable|not available|nicht)\b", text):
-        return False
-    if re.search(r"\b(?:in stock|available|fully remote|remote|yes)\b", text) and len(text) < 60:
-        return True
-    return None
+    if _SAYS_LATER.search(text):  # "Back in stock soon"
+        return None
+    return True if len(text) < 60 and _SAYS_YES.search(text) else None
 
 
 _CTA = re.compile(
